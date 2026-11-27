@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
+import { skillsFor } from '../agent/skillMap.ts';
 import { RouteStore } from '../store/routes.ts';
 import { cleanSummary, cleanTitle, parseClassification } from './classifier.ts';
 import { Router, THREE_TRIES_NOTE } from './router.ts';
@@ -18,9 +19,10 @@ const c = (difficulty: Classification['difficulty'], extra: Partial<Classificati
 
 function newRouter(classify: (text: string, ...rest: unknown[]) => Promise<Classification | null> = vi.fn(async () => c(3))) {
   const log = new RouteStore(join(mkdtempSync(join(tmpdir(), 'harv-routes-')), 'harv.db'));
-  // Never the real ~/.harv/memory in tests.
+  // Never the real ~/.harv/memory or ~/.claude/skills in tests (a fresh clone has no skills copied yet).
   const memories = () => [{ name: 'smartwatches', about: 'the smartwatch hunt' }];
-  return { router: new Router(log, classify, undefined, undefined, undefined, memories), classify, log };
+  const skills = (project: boolean) => skillsFor(project, () => true);
+  return { router: new Router(log, classify, undefined, undefined, skills, memories), classify, log };
 }
 
 describe('table', () => {

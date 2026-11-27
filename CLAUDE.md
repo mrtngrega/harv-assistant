@@ -79,7 +79,7 @@ Harv listens on localhost only. Never expose a port beyond it.
 
 ## Developing Harv while it runs
 
-- `npm run harv` runs Harv: the **server doesn't auto-restart**. `apps/web` changes show at once (Vite hot reload). `apps/server` and `packages/shared` changes need a restart: finish, run the checks, commit, then `POST /api/restart` with the dashboard's Origin or `scripts/harv.ps1 restart`, and verify after it. Never restart while a chat is mid-reply (`node scripts/ui-check/busy.mjs` says whether one is).
+- `npm run harv` runs Harv: the **server doesn't auto-restart**. `apps/web` changes show at once (Vite hot reload). `apps/server` and `packages/shared` changes need a restart: finish, run the checks, commit, then `POST /api/restart` with the dashboard's Origin and a JSON body (`-ContentType application/json -Body '{}'`; PowerShell's default form body gets 415) or `scripts/harv.ps1 restart`, and verify after it. Never restart while a chat is mid-reply (`node scripts/ui-check/busy.mjs` says whether one is).
 - Editing a web module that isn't a React component (e.g. `apps/web/src/lib/*.ts`) makes Vite **reload the whole dashboard page**: it looks like a restart, but the server keeps running (real starts are logged in `~/.harv/logs/harv-script.log`).
 - Saving `apps/web/vite.config.ts` restarts the running Vite at once. Change the port, the proxy or `allowedHosts` only together with the server, the app and a restart.
 - Vite's watcher on Windows sometimes misses a change: check what it serves (`curl -s http://127.0.0.1:4316/src/<file>`); `touch` the file, else restart Harv.
