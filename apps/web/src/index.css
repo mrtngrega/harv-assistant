@@ -64,6 +64,22 @@
   }
 }
 
+/* Harv's presence while a held step waits for the user: the canvas stops drawing after 10 s (GPU), and
+   this slow opacity breath (compositor only, no redraw) keeps him from looking frozen. */
+.presence-breathe {
+  animation: presence-breathe 3.2s ease-in-out infinite;
+}
+
+@keyframes presence-breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+
 @keyframes pulse-ring {
   0% {
     box-shadow: 0 0 0 0 rgb(220 235 250 / 0.5);

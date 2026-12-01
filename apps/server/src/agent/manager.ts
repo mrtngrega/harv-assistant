@@ -284,12 +284,22 @@ export class ChatManager {
     this.publishQueued(tabId);
   }
 
-  /** "Send now" on a queued message: it moves to the front and the current reply stops, so it runs next. */
+  /**
+   * "Send now" on a queued message: it moves to the front and the current reply stops, so it runs next.
+   * One already handed to Claude (it waits for the running step) only needs the stop: Claude then runs it
+   * as its own turn (`folded` with newTurn). Every message had the button (the user's report, 2026-11-27).
+   */
   async sendNow(tabId: string, id: string): Promise<void> {
     const list = this.followUps.get(tabId);
     const item = list?.find((f) => f.id === id);
-    if (!list || !item || item.handed) return;
-    this.followUps.set(tabId, [item, ...list.filter((f) => f !== item)]);
+    if (!list || !item) return;
+    if (item.handed) {
+      if (!this.busy(tabId)) return;
+      this.gate.cancel(tabId);
+      return void (await this.sessions.get(tabId)?.stop());
+    }
+    // Messages already handed to Claude go first in any case: it has them.
+    this.followUps.set(tabId, [...list.filter((f) => f.handed), item, ...list.filter((f) => f !== item && !f.handed)]);
     this.publishQueued(tabId);
     if (!this.busy(tabId)) return void this.nextFollowUp(tabId);
     // Stopping ends the turn (and denies its waiting approvals); chat.done then runs the queue's first message.
@@ -390,7 +400,7 @@ export class ChatManager {
     const save = (line: StoredLine) => 'tabId' in msg && this.store.addLine(msg.tabId, line);
     switch (msg.type) {
       case 'chat.started':
-        this.meter.turnStarted();
+        this.meter.turnStarted(msg.tabId);
         this.tags.set(msg.tabId, { tag: `${msg.model.split(' ')[0]!.toLowerCase()}·${msg.effort}`, reason: msg.reason });
         this.running.set(msg.tabId, {
           since: Date.now(),
@@ -428,7 +438,7 @@ export class ChatManager {
         this.running.delete(msg.tabId);
         this.gate.turnEnded(msg.tabId);
         this.router.finished(msg.tabId, msg.ok, msg.stopped, msg.usage, msg.troubled);
-        this.meter.turnFinished();
+        this.meter.turnFinished(msg.tabId);
         this.turnEnded(msg.tabId);
         this.refreshMap(msg.tabId);
         if (msg.stopped) save({ kind: 'notice', text: 'Stopped.' });

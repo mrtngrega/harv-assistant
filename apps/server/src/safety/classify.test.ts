@@ -676,6 +676,45 @@ describe('credentials stay blocked (the user’s wish)', () => {
     expect(ask(String.raw`python -c "exec(open('x').read())" C:\Users\me\.claude\projects\C--x\abc.jsonl`)).toMatch(/session history/);
   });
 
+  // A real chat: python heredocs that only read session logs were held twice.
+  it('lets a python/node heredoc that only reads a session log run without asking', () => {
+    const ask = (c: string) => classifyCommand(c, '', { shell: 'bash' }).ask;
+    const dir = '~/.claude/projects/-home-me-Code-my-app';
+    const body = `import json,sys
+for line in open(sys.argv[1]):
+    try: d=json.loads(line)
+    except: continue
+    if d.get('type')!='user': continue
+    print(d.get('message',{}).get('content'))`;
+    // The held commands' shapes: in a for loop, after a grep, with -I and a glob of files.
+    const held = [
+      `cd ${dir} && ls -t *.jsonl | head -3; for f in $(ls -t *.jsonl | head -3); do python3 - "$f" <<'EOF'\n${body}\nEOF\ndone`,
+      `cd ${dir} && grep -o '"type":"user"[^}]*' a.jsonl | head -0; python3 - <<'EOF'\nimport json\nfor line in open('${dir}/a.jsonl'):\n    print(json.loads(line).get('type'))\nEOF`,
+      `cd ${dir}/ && python3 -I - <<'E'\nimport json,glob,re\nfor line in open("a.jsonl",errors="ignore"):\n    print(re.findall(r"adb",line))\nE`,
+      `node - ${dir}/a.jsonl <<'EOF'\nconst fs=require('fs');console.log(fs.readFileSync(process.argv[2],'utf8').length)\nEOF`,
+    ];
+    for (const c of held) expect(ask(c), c).toBeUndefined();
+    // Writing, deleting or starting programs from the heredoc still asks.
+    for (const code of [
+      `open(sys.argv[1],'w').write('')`,
+      'import os; os.remove(sys.argv[1])',
+      `import subprocess; subprocess.run(['rm', sys.argv[1]])`,
+      'import shutil; shutil.move(sys.argv[1], "/tmp/x")',
+    ])
+      expect(ask(`cd ${dir} && python3 - a.jsonl <<'EOF'\nimport sys\n${code}\nEOF`), code).toMatch(/session history/);
+    // The heredoc isn't the code: a script file, a module or a pipe into python runs something else.
+    expect(ask(`cd ${dir} && python3 tidy.py a.jsonl <<'EOF'\nprint(1)\nEOF`)).toMatch(/session history/);
+    expect(ask(`cd ${dir} && python3 -m tidy <<'EOF'\nprint(1)\nEOF`)).toMatch(/session history/);
+    expect(ask(`cd ${dir} && cat <<'EOF' | python3 -\nopen('a.jsonl','w')\nEOF`)).toMatch(/session history/);
+    // Harv's own data: the same rule.
+    expect(
+      ask(`python3 - <<'EOF'\nimport sqlite3\nprint(sqlite3.connect('/home/me/.harv/harv.db').execute('select 1').fetchone())\nEOF`),
+    ).toBeUndefined();
+    expect(ask(`python3 - <<'EOF'\nimport sqlite3\nsqlite3.connect('/home/me/.harv/harv.db').execute('delete from chats')\nEOF`)).toMatch(
+      /Harv's own data/,
+    );
+  });
+
   it("reads all of Harv's own data but its keys (2026-10-31)", () => {
     expect(tier('Read', { file_path: '~/.harv/logs/harv.log' })).toBe('green');
     expect(tier('Read', { file_path: '~/.harv/settings.json' })).toBe('green');
@@ -946,7 +985,7 @@ describe('heredocs are scripts or data, not shell commands', () => {
   it('takes the bodies apart from the shell lines, the way bash does', () => {
     const { shell, bodies } = splitHeredocs("python3 - <<'EOF'\np='CLAUDE.md'\nEOF\ngit push");
     expect(splitCommand(shell)).toEqual(['python3 -', 'git push']);
-    expect(bodies).toEqual([{ runner: 'python3', text: "p='CLAUDE.md'" }]);
+    expect(bodies).toEqual([{ runner: 'python3', text: "p='CLAUDE.md'", stdinCode: true }]);
     expect(splitHeredocs('cat > a.sh <<EOF\nrm -rf x\nEOF').bodies[0]!.runner).toBe('cat');
     expect(splitHeredocs('cat <<-EOF\n\tx\n\tEOF\nls').shell.trim()).toBe('cat  \nls'.trim());
   });

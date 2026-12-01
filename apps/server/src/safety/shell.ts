@@ -225,6 +225,21 @@ export interface Heredoc {
   /** The command that reads it (`python3`, `cat`): code for an interpreter, data for cat/tee. */
   runner: string;
   text: string;
+  /** The body is the code itself (`python3 - <<EOF`, `node <<EOF`), not input for a script file. */
+  stdinCode?: boolean;
+}
+
+const SHELL_KEYWORDS = new Set(['do', 'then', 'else', 'time', '!', '{', '(']);
+
+/** `python3 [-flags] [-] [args]` / `node [-]`: the interpreter runs its stdin, no script file or module. */
+export function readsCodeFromStdin(all: string[]): boolean {
+  const ws = [...all];
+  while (ws.length > 1 && SHELL_KEYWORDS.has(ws[0]!)) ws.shift();
+  if (!INLINE_FLAG[(ws[0] ?? '').replace(/\.exe$/, '')]) return false;
+  const first = ws.slice(1).find((w) => w === '-' || !w.startsWith('-'));
+  // `-m module`, `-c code`, `-e code`: something else runs.
+  if (ws.slice(1).some((w) => /^-\w*[mc]$|^(-e|--eval|-p|--print|-r|--require|--import)$/.test(w))) return false;
+  return first === undefined || first === '-' || /^[<>]/.test(first);
 }
 
 /**
@@ -235,7 +250,7 @@ export interface Heredoc {
 export function splitHeredocs(command: string): { shell: string; bodies: Heredoc[] } {
   let shell = '';
   const bodies: Heredoc[] = [];
-  const pending: { tag: string; dash: boolean; runner: string }[] = [];
+  const pending: { tag: string; dash: boolean; runner: string; stdinCode: boolean }[] = [];
   let quote = '';
   let lineStart = 0;
   for (let i = 0; i < command.length; i++) {
@@ -262,7 +277,10 @@ export function splitHeredocs(command: string): { shell: string; bodies: Heredoc
     if (op) {
       const [whole, dash, , tag] = op;
       const before = splitCommand(shell.slice(lineStart)).at(-1) ?? '';
-      pending.push({ tag: tag!, dash: dash === '-', runner: (words(before)[0] ?? '').toLowerCase() });
+      // `for f in …; do python3 - "$f" <<EOF`: the runner is the program after the shell keyword.
+      const ws = words(before).map((w) => unquote(w).toLowerCase());
+      while (ws.length > 1 && SHELL_KEYWORDS.has(ws[0]!)) ws.shift();
+      pending.push({ tag: tag!, dash: dash === '-', runner: (ws[0] ?? '').replace(/\.exe$/, ''), stdinCode: readsCodeFromStdin(ws) });
       shell += ' ';
       i += whole.length - 1;
       continue;
@@ -271,7 +289,7 @@ export function splitHeredocs(command: string): { shell: string; bodies: Heredoc
       const piped = pipedInto(shell.slice(lineStart));
       shell += '\n';
       let pos = i + 1;
-      for (const { tag, dash, runner: own } of pending.splice(0)) {
+      for (const { tag, dash, runner: own, stdinCode } of pending.splice(0)) {
         // `cat <<'EOF' | bash`: the text isn't data, it runs.
         const runner = piped && DATA_RUNNERS.has(own) ? piped : own;
         const body: string[] = [];
@@ -282,7 +300,7 @@ export function splitHeredocs(command: string): { shell: string; bodies: Heredoc
           if ((dash ? line.replace(/^\t+/, '') : line) === tag) break;
           body.push(line);
         }
-        bodies.push({ runner, text: body.join('\n') });
+        bodies.push({ runner, text: body.join('\n'), stdinCode: runner === own && stdinCode });
       }
       i = pos - 1; // the loop's i++ lands on the line after the last terminator
       lineStart = shell.length;
@@ -360,9 +378,18 @@ export function inertInlineCode(words: string[], hides: RegExp): boolean {
   const at = words.findIndex((w, i) => i > 0 && flag.test(w));
   // Only flags before the code (`python -I -c`), so no script file runs alongside it.
   if (at < 0 || words.slice(1, at).some((w) => !w.startsWith('-')) || words[at + 1] === undefined) return false;
-  const code = words[at + 1]!;
-  return !(DELETE_API.test(code) || PROCESS_API.test(code) || CODE_CHANGES.test(code) || hides.test(code) || hidesCode(code) !== null);
+  return readOnlyCode(words[at + 1]!, hides);
 }
+
+const readOnlyCode = (code: string, hides: RegExp) =>
+  !(DELETE_API.test(code) || PROCESS_API.test(code) || CODE_CHANGES.test(code) || hides.test(code) || hidesCode(code) !== null);
+
+/**
+ * A Python or Node heredoc that is the code itself (`python3 - <<'EOF'`) and only reads, by the same
+ * test as inline code: reading session logs this way was held as changing them (car launcher chat, 2026-11-27).
+ */
+export const readOnlyBody = (b: Heredoc, hides: RegExp) =>
+  b.stdinCode === true && INLINE_FLAG[b.runner] !== undefined && readOnlyCode(b.text, hides);
 
 // ── Code the gate can't read (the full review, S7) ─────────────────────────
 

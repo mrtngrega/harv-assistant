@@ -503,6 +503,7 @@ export class PresenceEngine {
     }
     if (this.running || document.hidden) return;
     this.running = true;
+    this.canvas.classList.remove('presence-breathe');
     this.last = this.tick = performance.now();
     this.owed = FRAME_MS[this.tier];
     this.schedule();
@@ -557,6 +558,8 @@ export class PresenceEngine {
     if (up || this.frozen()) {
       this.running = false;
       this.wakeForSleep();
+      // Waiting on the user: no frames, but a slow CSS breath, so he doesn't look stuck (report note, 27 Nov).
+      if (!up && this.state === 'waiting') this.canvas.classList.add('presence-breathe');
       return;
     }
     this.schedule();

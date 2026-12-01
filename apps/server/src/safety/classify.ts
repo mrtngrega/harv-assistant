@@ -62,6 +62,8 @@ import {
   runsAsShell,
   hidesCode,
   inertInlineCode,
+  readOnlyBody,
+  readsCodeFromStdin,
   scriptPaths,
   splitCommand,
   splitHeredocs,
@@ -1165,7 +1167,12 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
     return to !== undefined && !harvIn(to);
   };
   // Inline code that only reads (`python -c "…open(p)…"`) reads Harv's data or a session log; it doesn't change them (2026-11-21).
-  const inert = (s: string) => inertInlineCode(words(withoutAssignments(s) || s).map(unquote), HIDES_CODE);
+  // A Python/Node heredoc that only reads (`python3 - <<'EOF'` parsing a session log) changes nothing (2026-11-27 hold).
+  const changingBodies = bodies.some((b) => !readOnlyBody(b, HIDES_CODE));
+  const inert = (s: string) => {
+    const ws = words(withoutAssignments(s) || s).map(unquote);
+    return inertInlineCode(ws, HIDES_CODE) || (bodies.length > 0 && !changingBodies && readsCodeFromStdin(ws.map((w) => w.toLowerCase())));
+  };
   const changingPart = (s: string) =>
     !readOnly(s) &&
     !inert(s) &&
@@ -1180,11 +1187,11 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
       (words(withoutAssignments(s) || s).some((w) => CHANGING_WORDS.has(unquote(w).toLowerCase())) || CHANGING_CMDLET.test(s)),
   );
   const changesHarv = changesDir ? changingOwn && mentions(isHarvData, HARV_PATH) : segments.some((s) => changingPart(s) && harvIn(s));
-  if (changesHarv || ((writesFile(shell) || bodies.length > 0) && mentions(isHarvData, HARV_PATH))) {
+  if (changesHarv || ((writesFile(shell) || changingBodies) && mentions(isHarvData, HARV_PATH))) {
     return askFirst(HARV_DATA_REASON, summary);
   }
   if (
-    (changingOwn || writesFile(shell) || bodies.length > 0) &&
+    (changingOwn || writesFile(shell) || changingBodies) &&
     mentions((p) => isClaudeHistory(p) && !isClaudeMemory(p), /\.claude[\\/]+projects[\\/]+(?![^\\/\s"']+[\\/]+memory\b)/i)
   ) {
     return askFirst("It changes Claude Code's session history.", summary);

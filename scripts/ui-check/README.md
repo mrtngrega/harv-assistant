@@ -23,6 +23,7 @@ Small scripts for looking at the running dashboard the way a person would, witho
 |---|---|
 | `shots.mjs [widths…]` | Screenshots at 420/1100/1280/1500 px, stats panel collapsed and expanded; reports sideways overflow and a page that scrolled by itself. |
 | `watch-shifts.mjs [width] [seconds]` | Watches the stats panel (`aside[aria-label^="System and plan"]`) while values tick and reports vertical layout shifts. |
+| `scroll-up.mjs [width]` | Scrolling up in a chat while a fake reply streams: touchpad-sized steps and mouse-wheel notches must stay where scrolled; back at the bottom it follows again. Exit 1 on a fail. |
 | `status-line.mjs [width]` | The status line above the command line, idle and during a fake turn. |
 | `strip-align.mjs [width] [--app]` | The rows above the command line (fake background tasks + the status line): each piece's offset from its row's centre line, space above/below each band, start and end x. `--app` measures the Harv app (CDP 9444). |
 | `approval-card.mjs [width]` | A fake approval card in the log and over the Files view. |

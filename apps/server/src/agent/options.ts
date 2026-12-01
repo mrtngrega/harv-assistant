@@ -203,7 +203,7 @@ function projectPrompt(chat: ChatContext, project: Project): string {
     '## How the user likes project work done',
     readText(DEV_RULES_PATH),
     '## What Harv knows about the user',
-    memoryContext(),
+    memoryContext(undefined, project.name),
     otherChats(chat),
   ].join('\n\n');
 }

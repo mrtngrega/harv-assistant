@@ -7,6 +7,11 @@ type Limits = NonNullable<NonNullable<SDKUsageReport['rate_limits']>['limits']>;
 /** How often the meter refreshes on its own: often while the user is chatting, rarely when idle. */
 const ACTIVE_POLL_MS = 2 * 60 * 1000;
 const IDLE_POLL_MS = 10 * 60 * 1000;
+/**
+ * While a reply runs: a long reply spends whole percents between 2-minute looks, and the panel looked
+ * stuck (the user's report, 2026-11-27). `/usage` costs no tokens, only a ~1 s Claude Code process.
+ */
+const BUSY_POLL_MS = 30 * 1000;
 /** A turn in this window counts as chatting. */
 const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
 /** The quickest a turn's end can trigger another `/usage` (each one starts a Claude Code process for ~1 s). */
@@ -144,6 +149,12 @@ export class UsageMeter {
   private soon: NodeJS.Timeout | null = null;
   private resumeTimer: NodeJS.Timeout | null = null;
   private lastActivity = 0;
+  /** The chats replying right now, and since when (one that never said it ended stops counting after an hour). */
+  private replying = new Map<string, number>();
+  private get replyingNow(): number {
+    for (const [tab, since] of this.replying) if (Date.now() - since > 60 * 60 * 1000) this.replying.delete(tab);
+    return this.replying.size;
+  }
   /** Warnings already given ("session:<reset>:90"). */
   private warned = new Set<string>();
   /** Meters seen at least once since Harv started. Marks already passed at first sight stay silent. */
@@ -162,25 +173,25 @@ export class UsageMeter {
     this.schedule();
   }
 
-  /** The next refresh on its own: in 2 minutes while the user is chatting, else 10. */
+  /** The next refresh on its own: in 30 s while a reply runs, 2 minutes while the user is chatting, else 10. */
   private schedule() {
     if (this.poll) clearTimeout(this.poll);
     const active = Date.now() - this.lastActivity < ACTIVE_WINDOW_MS;
-    this.poll = setTimeout(
-      () => {
-        void this.refresh();
-        this.schedule();
-      },
-      active ? ACTIVE_POLL_MS : IDLE_POLL_MS,
-    );
+    const wait = this.replyingNow > 0 ? BUSY_POLL_MS : active ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+    this.poll = setTimeout(() => {
+      void this.refresh();
+      this.schedule();
+    }, wait);
     this.poll.unref?.();
   }
 
-  /** A turn began: the user is chatting, so check more often. */
-  turnStarted(): void {
+  /** A turn began: the user is chatting, so check more often (every 30 s while it runs). */
+  turnStarted(tabId?: string): void {
     const wasIdle = Date.now() - this.lastActivity >= ACTIVE_WINDOW_MS;
+    const wasQuiet = this.replyingNow === 0;
     this.lastActivity = Date.now();
-    if (wasIdle && this.poll) this.schedule();
+    if (tabId && !this.replying.has(tabId)) this.replying.set(tabId, Date.now());
+    if ((wasIdle || (wasQuiet && this.replying.size > 0)) && this.poll) this.schedule();
   }
 
   stop(): void {
@@ -217,8 +228,9 @@ export class UsageMeter {
   }
 
   /** After a turn: refresh soon, but not more than every 20 seconds. */
-  turnFinished(): void {
+  turnFinished(tabId?: string): void {
     this.lastActivity = Date.now();
+    if (tabId && this.replying.delete(tabId) && this.replying.size === 0 && this.poll) this.schedule();
     if (this.soon) return;
     const wait = Math.max(3000, this.lastFetch + MIN_GAP_MS - Date.now());
     this.soon = setTimeout(() => {

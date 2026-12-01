@@ -12,6 +12,7 @@ import {
   memoryNote,
   memorySnapshot,
   memoryTotal,
+  projectMemories,
   recall,
   recallArgs,
   remember,
@@ -69,7 +70,8 @@ describe('memory', () => {
     expect(block).toContain('### working-style\nDo it yourself.');
     expect(block).toContain('### pc\nRyzen, RTX card.');
     expect(block).not.toContain('Garmin');
-    expect(block).toContain('- watch: smartwatch hunt');
+    expect(block).toContain('- watch: smartwatch hunt (saved ');
+    expect(block).toMatch(/- watch: smartwatch hunt \(saved \d{4}-\d\d-\d\d, today\)/);
     expect(block).toContain('- topic-39: topic 39');
     expect(block).toMatch(/recall/);
     expect(block.length).toBeLessThan(4000);
@@ -84,6 +86,55 @@ describe('memory', () => {
     expect(block).not.toContain('### core-4');
     expect(block).toContain('- core-4: core 4');
     expect(memoryTotal(dir).fits).toBe(false);
+  });
+
+  // The user's report, 2026-11-27: a project chat should load all the memory tied to its project.
+  it('a project chat gets every note tied to its project in full, by its projects line or a key naming it', () => {
+    const dir = tempDir();
+    remember('user-profile', 'Alex.', dir);
+    remember('cars', 'Corolla 7, head unit with Android.', dir, {
+      about: 'the car',
+      keys: ['corolla'],
+      projects: ['car_stereo', 'CarLog'],
+    });
+    remember('radio-backup', 'Never delete the radio backup.', dir, { about: 'backups', keys: ['head unit', 'car_stereo'] });
+    remember('watch', 'Fitbit face.', dir, { about: 'smartwatch', keys: ['fitbit', 'watch_face'] });
+    remember('radio-ideas', 'Unrelated: FM radio station list.', dir, { about: 'radio stations', keys: ['radio'] });
+
+    for (const name of ['car_stereo', 'Car Stereo', 'car-stereo']) {
+      const block = memoryContext(dir, name);
+      expect(block).toContain('### Your notes about this project');
+      expect(block).toContain('Corolla 7, head unit with Android.');
+      expect(block).toContain('Never delete the radio backup.');
+      // Only tied notes: a key word that is just part of the name doesn't tie a note.
+      expect(block).not.toContain('Fitbit face.');
+      expect(block).not.toContain('FM radio station list.');
+      expect(block).toContain('- radio-ideas: radio stations');
+    }
+    expect(memoryContext(dir, 'CarLog')).toContain('Corolla 7, head unit');
+    expect(memoryContext(dir, 'CarLog')).not.toContain('Never delete');
+    // Not a project chat: nothing extra in full.
+    expect(memoryContext(dir)).not.toContain('Corolla 7');
+    expect(memoryIndex(dir, 'car_stereo').map((m) => m.name)).toEqual(['radio-ideas', 'watch']);
+    expect(projectMemories('car_stereo', dir)).toEqual(['cars', 'radio-backup']);
+  });
+
+  it("keeps a project's notes within their budget; the rest stay in the index", () => {
+    const dir = tempDir();
+    for (let i = 0; i < 7; i++) remember(`p-${i}`, 'x'.repeat(1900), dir, { about: `part ${i}`, projects: ['big'] });
+    const block = memoryContext(dir, 'big');
+    expect(block).toContain('### p-4');
+    expect(block).not.toContain('### p-5');
+    expect(block).toContain('- p-5: part 5');
+  });
+
+  it("a note's projects are stored in its header and only grow", () => {
+    const dir = tempDir();
+    remember('cars', 'Corolla.', dir, { projects: ['car_stereo'] });
+    remember('cars', 'Corolla 7.', dir, { projects: ['CarLog'] });
+    remember('cars', 'Corolla 7 GTD.', dir);
+    expect(listMemories(dir)[0]?.projects).toEqual(['car_stereo', 'CarLog']);
+    expect(listMemories(dir)[0]?.content).toContain('projects: car_stereo, CarLog');
   });
 
   it('stores about/keys/always in a header and keeps them when an update leaves them out', () => {

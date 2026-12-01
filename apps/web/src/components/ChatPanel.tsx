@@ -1,5 +1,16 @@
 import { Presence } from './presence/Presence.tsx';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type FormEvent, type RefObject } from 'react';
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type DragEvent,
+  type FormEvent,
+  type RefObject,
+  type WheelEvent,
+} from 'react';
 import { unknownCommand, unknownCommandText, type PathSuggestion } from '@harv/shared';
 import { formatSize, uploadAttachment } from '../lib/attachments.ts';
 import { HELP, parseCommand } from '../lib/commands.ts';
@@ -7,6 +18,7 @@ import { useCatalog, useSettings } from '../lib/useHarvSocket.ts';
 import { chat, getChatState, SETTINGS_TAB, startQuestions, tabTitle, useChat } from '../lib/chatStore.ts';
 import { useSafety } from '../lib/safetyStore.ts';
 import { groupLines, heldWaiting, isHeld } from '../lib/turns.ts';
+import { followsAfterScroll, USER_SCROLL_MS } from '../lib/stick.ts';
 import { ApprovalCard } from './ApprovalCard.tsx';
 import { PreviewPane } from './chat/PreviewPane.tsx';
 import { usePreviews } from '../lib/preview.ts';
@@ -330,15 +342,32 @@ export function ChatPanel() {
   };
   /** When the log last changed size: the scroll events a resize causes aren't the user scrolling up. */
   const resizedAt = useRef(0);
+  /** When the user last touched the log (wheel, touch, keys, the scrollbar), and where it was at the last scroll event. */
+  const touchedAt = useRef(0);
+  const lastTop = useRef(0);
   const onLogScroll = () => {
     const el = logRef.current;
     if (!el) return;
-    if (performance.now() - resizedAt.current < 250) {
+    const top = el.scrollTop;
+    const byUser = performance.now() - touchedAt.current < USER_SCROLL_MS;
+    if (!byUser && performance.now() - resizedAt.current < 250) {
       if (stuck.current) el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
       return;
     }
-    stuck.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    stuck.current = followsAfterScroll({ top, lastTop: lastTop.current, fromBottom: el.scrollHeight - top - el.clientHeight, byUser });
+    lastTop.current = top;
     setScrolledUp(stuck.current ? null : activeId);
+  };
+  const onLogTouched = () => (touchedAt.current = performance.now());
+  // A wheel or touchpad step up lets go at once, before its scroll event: the reply's next words can't
+  // snap it back down first (the user's report, 2026-11-27: a touchpad couldn't scroll up during a reply).
+  const onLogWheel = (e: WheelEvent<HTMLDivElement>) => {
+    onLogTouched();
+    if (e.deltaY < 0 && e.currentTarget.scrollTop > 0) {
+      stuck.current = false;
+      setScrolledUp(activeId);
+    }
   };
   // A window resize (maximize, snap, the stacked layout below 1024 px and back) reflows the log: one that
   // showed the newest output keeps showing it, instead of ending up hundreds of pixels up or at the top.
@@ -676,6 +705,10 @@ export function ChatPanel() {
             <div
               ref={logRef}
               onScroll={onLogScroll}
+              onWheel={onLogWheel}
+              onTouchMove={onLogTouched}
+              onPointerDown={onLogTouched}
+              onKeyDown={onLogTouched}
               className={`harv-log flex min-w-0 flex-1 flex-col overflow-y-auto px-5 ${preview ? 'max-lg:max-h-[45%] lg:max-w-[50%]' : ''} ${density === 'compact' ? 'gap-1.5 py-3 leading-normal' : 'gap-3.5 py-4 leading-relaxed'}`}
             >
               {!hydrated ? null : !active || active.lines.length === 0 ? (
@@ -734,6 +767,16 @@ export function ChatPanel() {
                   </span>
                   <span className="w-16 flex-none text-accent">with Harv</span>
                   <span className="min-w-0 flex-1 truncate text-muted">{q.text || q.files?.join(', ')}</span>
+                  <button
+                    type="button"
+                    onClick={() => chat.sendNow(active.id, q.id)}
+                    title="Stop the current step and reply to this now"
+                    className={`${STRIP_ACTION} border border-accent/50 text-accent hover:bg-accent/15`}
+                  >
+                    send now
+                  </button>
+                  {/* Where the other rows' × sits: their "send now" buttons line up. */}
+                  <span aria-hidden="true" className="w-6 flex-none" />
                 </div>
               ) : (
                 <div key={q.id} className={STRIP_ROW}>

@@ -1003,9 +1003,8 @@ describe('queued messages go in mid-reply, like Claude Code (docs/PLAN.md §6ac)
     session.tool();
     expect(session.folds).toMatchObject([{ content: 'also check the logs' }]);
     expect(queued(sent, 'q1')[0]!.handed).toBe(true);
-    // Handed over: it can't be removed or sent now any more.
+    // Handed over: it can't be removed any more.
     chats.unqueue('q1', queued(sent, 'q1')[0]!.id);
-    await chats.sendNow('q1', queued(sent, 'q1')[0]!.id);
     expect(queued(sent, 'q1')).toHaveLength(1);
     expect(session.busy).toBe(true);
 
@@ -1017,6 +1016,44 @@ describe('queued messages go in mid-reply, like Claude Code (docs/PLAN.md §6ac)
     await settle();
     // It ran inside the reply: nothing is sent again after it.
     expect(session.sent).toHaveLength(1);
+  });
+
+  // The user's report, 2026-11-27: a message "with Harv" had no "send now" while a long step ran.
+  it('"send now" on a handed message stops the step; Claude runs it as its own turn, then the queue goes on', async () => {
+    const { chats, sent } = setup();
+    await chats.send('q9', 'start the job', 'sonnet', 'medium');
+    const session = FakeSession.all.get('q9')!;
+    await chats.send('q9', 'stop, use the other folder', 'sonnet', 'medium');
+    session.tool();
+    await chats.send('q9', '/opus later', 'sonnet', 'medium');
+    const [handed, later] = queued(sent, 'q9');
+    expect(handed).toMatchObject({ text: 'stop, use the other folder', handed: true });
+
+    // "send now" on the one after it keeps the handed one first.
+    await chats.sendNow('q9', later!.id);
+    await settle();
+    expect(session.busy).toBe(false);
+    expect(queued(sent, 'q9').map((q) => q.text)).toEqual(['stop, use the other folder', '/opus later']);
+    // Nothing is sent again: Claude has the handed one and runs it as its own turn.
+    expect(session.sent).toHaveLength(1);
+    session.take(handed!.id, true);
+    expect(youLines(sent, 'q9')).toEqual(['stop, use the other folder']);
+    expect(queued(sent, 'q9').map((q) => q.text)).toEqual(['/opus later']);
+  });
+
+  it('"send now" on the handed message itself stops the running reply', async () => {
+    const { chats, sent } = setup();
+    await chats.send('q8', 'start the job', 'sonnet', 'medium');
+    const session = FakeSession.all.get('q8')!;
+    await chats.send('q8', 'skip the tests', 'sonnet', 'medium');
+    session.tool();
+    await chats.sendNow('q8', queued(sent, 'q8')[0]!.id);
+    await settle();
+    expect(session.busy).toBe(false);
+    expect(session.sent).toHaveLength(1);
+    session.take(session.folds[0]!.id, true);
+    expect(youLines(sent, 'q8')).toEqual(['skip the tests']);
+    expect(queued(sent, 'q8')).toEqual([]);
   });
 
   // The full review, S18: a "bye" folded into the running reply lost its note, which then stuck to the next message.

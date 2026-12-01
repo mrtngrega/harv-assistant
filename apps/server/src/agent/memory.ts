@@ -19,12 +19,15 @@ import { HARV_HOME } from '../paths.ts';
 //   about: one line on what it holds and when it matters
 //   keys: fitbit, hodinky, garmin       (names and phrases that hint at it, any language; 4+ letters also match longer forms)
 //   always: true                        (in every prompt in full)
+//   projects: garden_app, HomeBudget    (in that project's chats in full; a key naming the project ties it too)
 //   ---
 
 export const MEMORY_DIR = process.env.HARV_MEMORY_DIR ?? join(HARV_HOME, 'memory');
 const MAX_CHARS = 2000;
 /** The core notes (always in full) together stay under this; the rest costs one index line each. */
 export const ALWAYS_BUDGET = 8_000;
+/** A project chat's own notes in full together stay under this; the rest of them go in the index. */
+export const PROJECT_BUDGET = 10_000;
 /** Always in full, header or not: who the user is and how he wants answers. */
 const CORE = ['user-profile', 'working-style', 'answer-style'];
 
@@ -37,6 +40,8 @@ export interface Memory {
   about: string;
   keys: string[];
   always: boolean;
+  /** Projects (by name) whose chats load this note in full. */
+  projects: string[];
   /** When the note was last saved (YYYY-MM-DD): its `updated` header, else the file's date. */
   updated?: string;
 }
@@ -89,10 +94,12 @@ export function parseMemory(name: string, raw: string, mtimeMs?: number): Memory
   const head = HEAD.exec(content);
   const fields = header(content);
   const body = (head ? content.slice(head[0].length) : content).trim();
-  const keys = (fields.get('keys') ?? '')
-    .split(',')
-    .map((k) => k.trim())
-    .filter(Boolean);
+  const list = (field: string) =>
+    (fields.get(field) ?? '')
+      .split(',')
+      .map((k) => k.trim())
+      .filter(Boolean);
+  const keys = list('keys');
   return {
     name,
     content,
@@ -100,6 +107,7 @@ export function parseMemory(name: string, raw: string, mtimeMs?: number): Memory
     about: oneLine(fields.get('about') || body.split('\n').find((l) => l.trim()) || name, 160),
     keys,
     always: CORE.includes(name) || /^(true|yes)$/i.test(fields.get('always') ?? ''),
+    projects: list('projects'),
     ...(/^\d{4}-\d\d-\d\d$/.test(fields.get('updated') ?? '')
       ? { updated: fields.get('updated') }
       : mtimeMs !== undefined
@@ -108,11 +116,12 @@ export function parseMemory(name: string, raw: string, mtimeMs?: number): Memory
   };
 }
 
-function serialize(m: { about?: string; keys?: string[]; always?: boolean; updated?: string; body: string }): string {
+function serialize(m: { about?: string; keys?: string[]; always?: boolean; projects?: string[]; updated?: string; body: string }): string {
   const head = [
     m.about ? `about: ${oneLine(m.about, 160)}` : '',
     m.keys?.length ? `keys: ${m.keys.map((k) => k.replace(/[,\n]/g, ' ').trim()).join(', ')}` : '',
     m.always ? 'always: true' : '',
+    m.projects?.length ? `projects: ${m.projects.map((k) => k.replace(/[,\n]/g, ' ').trim()).join(', ')}` : '',
     m.updated ? `updated: ${m.updated}` : '',
   ].filter(Boolean);
   return (head.length ? `---\n${head.join('\n')}\n---\n` : '') + m.body.trim() + '\n';
@@ -126,8 +135,26 @@ export function listMemories(dir = MEMORY_DIR): Memory[] {
     .map((f) => parseMemory(f.slice(0, -3), readFileSync(join(dir, f), 'utf8'), statSync(join(dir, f)).mtimeMs));
 }
 
-/** The core notes that fit the budget (user-profile first); the rest go in the index. */
-function split(memories: Memory[]): { full: Memory[]; indexed: Memory[] } {
+/** "garden_app", "Garden App", "garden-app" → "garden app". */
+const projectKey = (s: string) =>
+  fold(s)
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/**
+ * Whether a note belongs to a project: its `projects` line names it, or one of its keys is the project's
+ * name. A project chat loads these in full (the user's report, 2026-11-27: "when working on a project it
+ * should automatically import all the memory tied with the project"; a project chat got the notes about
+ * its own device only by a key word match).
+ */
+export function tiedTo(m: Memory, project: string): boolean {
+  const name = projectKey(project);
+  if (!name) return false;
+  return m.projects.some((p) => projectKey(p) === name) || m.keys.some((k) => projectKey(k) === name);
+}
+
+/** The core notes that fit the budget (user-profile first), then a project chat's own notes; the rest go in the index. */
+function split(memories: Memory[], project?: string): { full: Memory[]; own: Memory[]; indexed: Memory[] } {
   const core = memories.filter((m) => m.always).sort((a, b) => Number(b.name === 'user-profile') - Number(a.name === 'user-profile'));
   const full: Memory[] = [];
   let used = 0;
@@ -136,29 +163,47 @@ function split(memories: Memory[]): { full: Memory[]; indexed: Memory[] } {
     full.push(m);
     used += m.body.length;
   }
-  return { full, indexed: memories.filter((m) => !full.includes(m)) };
+  const own: Memory[] = [];
+  used = 0;
+  for (const m of project ? memories : []) {
+    if (full.includes(m) || !tiedTo(m, project!) || used + m.body.length > PROJECT_BUDGET) continue;
+    own.push(m);
+    used += m.body.length;
+  }
+  return { full, own, indexed: memories.filter((m) => !full.includes(m) && !own.includes(m)) };
 }
 
-/** The memory block for the system prompt: core notes in full, an index of the rest. */
-export function memoryContext(dir = MEMORY_DIR): string {
+/** The notes a project's chats have in their prompt in full besides the core ones (so no message brings them again). */
+export function projectMemories(project: string, dir = MEMORY_DIR): string[] {
+  return split(listMemories(dir), project).own.map((m) => m.name);
+}
+
+/** The memory block for the system prompt: core notes in full, a project chat's own notes in full, an index of the rest. */
+export function memoryContext(dir = MEMORY_DIR, project?: string): string {
   const memories = listMemories(dir);
   if (memories.length === 0) return 'You have no saved memories yet.';
-  const { full, indexed } = split(memories);
+  const { full, own, indexed } = split(memories, project);
   const parts = [FIX_STALE, ...full.map((m) => `### ${m.name}\n${m.body}`)];
+  if (own.length)
+    parts.push(
+      `### Your notes about this project (${project})\nEvery note tied to this project, in full. A new note about it gets \`projects: ["${project}"]\` in remember.`,
+      ...own.map(fullNote),
+    );
   if (indexed.length)
     parts.push(
       [
         '### Your other memories (index)',
         "A note's full text joins the user's message by itself when the message is about it ([From your memory: …]); a [Maybe in your memory: …] line only means a word matched. Before you answer anything that touches one of these and isn't in this chat yet (the user's things, people, plans, preferences, past decisions), read it with recall: never guess what a note says from its line here.",
-        ...indexed.map((m) => `- ${m.name}: ${m.about}`),
+        // Each line with its age, so an old "still to do" or "not yet" note gets asked about, not trusted (2026-12-01).
+        ...indexed.map((m) => `- ${m.name}: ${m.about}${m.updated ? ` (${savedText(m.updated)})` : ''}`),
       ].join('\n'),
     );
   return parts.join('\n\n');
 }
 
 /** The notes not in the prompt in full, as `name: about` lines (the classifier picks from these). */
-export function memoryIndex(dir = MEMORY_DIR): Memory[] {
-  return split(listMemories(dir)).indexed;
+export function memoryIndex(dir = MEMORY_DIR, project?: string): Memory[] {
+  return split(listMemories(dir), project).indexed;
 }
 
 /** The core notes' size together, and whether they all fit in every prompt. */
@@ -278,7 +323,7 @@ export function remember(
   name: string,
   content: string,
   dir = MEMORY_DIR,
-  meta: { about?: string; keys?: string[]; always?: boolean } = {},
+  meta: { about?: string; keys?: string[]; always?: boolean; projects?: string[] } = {},
 ): string {
   const slug = toSlug(name);
   if (!slug) throw new Error('The memory needs a name with letters or digits.');
@@ -300,6 +345,12 @@ export function remember(
       about: meta.about ?? field('about'),
       keys: keys.filter(Boolean),
       always: meta.always ?? /^(true|yes)$/i.test(field('always') ?? ''),
+      // Like keys, a note's projects only grow.
+      projects: [
+        ...new Set(
+          [...(old.get('projects')?.split(',') ?? []), ...(meta.projects ?? given.get('projects')?.split(',') ?? [])].map((k) => k.trim()),
+        ),
+      ].filter(Boolean),
       updated: day(Date.now()),
       body: parseMemory(slug, content).body,
     }),
@@ -349,10 +400,16 @@ export const memoryTools = [
           'Names and phrases that point to this note only, in every language the user uses (e.g. ["fitbit", "hodinky", "garmin", "watch face"]): brands, models, people, project and place names; never common words that come up in other talk ("car", "send", "windows", "install", "stock", "routine"). Stems like "hodin" match longer forms',
         ),
       always: z.boolean().optional().describe('In every prompt in full: only for facts nearly every chat needs'),
+      projects: z
+        .array(z.string())
+        .optional()
+        .describe(
+          "Project names (as in list_projects) this note is about: that project's chats load it in full. Added to the note's existing ones",
+        ),
     },
-    async ({ name, content, about, keys, always }) => {
+    async ({ name, content, about, keys, always, projects }) => {
       try {
-        const slug = remember(name, content, MEMORY_DIR, { about, keys, always });
+        const slug = remember(name, content, MEMORY_DIR, { about, keys, always, projects });
         const total = memoryTotal();
         return text(
           `Saved memory "${slug}".${total.fits ? '' : ` Your always-loaded notes now take ${total.chars} characters, over the ${ALWAYS_BUDGET} that fit in every chat: shorten them or make one a topic note (always: false).`}`,

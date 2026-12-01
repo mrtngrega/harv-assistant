@@ -9,7 +9,7 @@ import type { Delegate } from './chatTools.ts';
 import { toCommandInfo } from './commands.ts';
 import { describeTool, MEMORY_TOOLS } from './guard.ts';
 import { DESKTOP_SERVER, isDesktopTool } from '../safety/desktop.ts';
-import { memoryChanges, memoryNote, memorySnapshot, type MemorySeen } from './memory.ts';
+import { memoryChanges, memoryNote, memorySnapshot, projectMemories, type MemorySeen } from './memory.ts';
 import { buildOptions, SUBSCRIPTION_KEY_SOURCES, todayText, type ChatContext } from './options.ts';
 import { AsyncQueue } from './queue.ts';
 import { killShellTree } from './killTree.ts';
@@ -183,6 +183,8 @@ export class ChatSession {
   ) {
     this.resume = start.resume;
     this.chainEnd = start.resumeAt ?? start.chainEnd;
+    // A project chat's prompt holds the project's own notes in full: no message brings them again.
+    if (mode.project) for (const n of projectMemories(mode.project.name)) this.seenMemories.shown.add(n);
     this.q = query({
       prompt: this.input,
       options: buildOptions(model, effort, this.abort, {

@@ -244,6 +244,50 @@ describe('usage warnings and refresh pace', () => {
     meter.stop();
   });
 
+  // The user's report, 2026-11-27: the panel's limits looked stuck during long replies.
+  it('checks every 30 s while a reply runs, back to 2 minutes when it ends', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-10-24T12:00:00Z') });
+    const fetch = vi.fn(async () => report(10, 10));
+    const { meter } = newMeter(fetch);
+    meter.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    meter.turnStarted('a');
+    meter.turnStarted('b');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    // One chat still replies: still every 30 s.
+    meter.turnFinished('a');
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(fetch.mock.calls.length).toBeGreaterThanOrEqual(4);
+    meter.turnFinished('b');
+    // The turn's end reads once (soon), then the chatting pace.
+    await vi.advanceTimersByTimeAsync(30_000);
+    const afterEnd = fetch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(80_000);
+    expect(fetch).toHaveBeenCalledTimes(afterEnd);
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(fetch).toHaveBeenCalledTimes(afterEnd + 1);
+    meter.stop();
+  });
+
+  it('a chat that never says it ended stops the quick checks after an hour', async () => {
+    vi.useFakeTimers({ now: Date.parse('2026-10-24T12:00:00Z') });
+    const fetch = vi.fn(async () => report(10, 10));
+    const { meter } = newMeter(fetch);
+    meter.start();
+    meter.turnStarted('lost');
+    await vi.advanceTimersByTimeAsync(61 * 60_000);
+    const before = fetch.mock.calls.length;
+    // Past the hour the pace is the idle one (no activity for 10 minutes): one look in 10 minutes.
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    expect(fetch.mock.calls.length - before).toBeLessThanOrEqual(1);
+    meter.stop();
+  });
+
   it('re-reads on return to the dashboard only when the reading is over a minute old', async () => {
     vi.useFakeTimers({ now: Date.parse('2026-10-24T12:00:00Z') });
     const fetch = vi.fn(async () => report(10, 10));
