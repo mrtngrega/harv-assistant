@@ -31,7 +31,9 @@ const {
   sendsData,
   splitCommand,
   splitHeredocs,
+  setOwnIdentity,
 } = await import('./classify.ts');
+setOwnIdentity({ names: ['alex', 'alexdev'], emails: ['me@example.com'], login: 'alexdev' });
 const { isInside, fullPath } = await import('./paths.ts');
 const { setKnownDisks } = await import('./disks.ts');
 
@@ -1547,6 +1549,27 @@ describe('the ask list: held for the user’s yes', () => {
     const v = classifyCommand(command);
     expect(v.tier, command).toBe('red');
     expect(v.ask, command).toBeTruthy();
+  });
+
+  // 2026-12-01: a public release signed with the user's own GitHub noreply address was held as "someone else".
+  it.each([
+    'git -c user.name=alexdev -c user.email=123+alexdev@users.noreply.github.com commit -qm x',
+    'git commit --author="Alex <me@example.com>" -m x',
+    'git config user.email alexdev@users.noreply.github.com',
+    'U=$(gh api user -q \'.id|tostring\') && L=$(gh api user -q .login) && git init -q && git -c user.name="$L" -c user.email="$U+$L@users.noreply.github.com" commit -q -m x',
+    'GIT_AUTHOR_NAME=Alex GIT_AUTHOR_EMAIL=me@example.com git commit -m x',
+  ])("the user's own identity isn't another author: %s", (command) => {
+    expect(classifyCommand(command).ask ?? '', command).not.toMatch(/someone else/);
+  });
+
+  it.each([
+    'git -c user.name=alexdev -c user.email=1+torvalds@users.noreply.github.com commit -m x',
+    'git commit --author="Alex <someone@example.com>" -m x',
+    'git -c user.name="$NAME" commit -m x',
+    'L=$(gh api users/torvalds -q .login) && git -c user.name="$L" commit -m x',
+    'L=$(gh api user -q .login) && git -c user.name="$L" -c user.email="$OTHER" commit -m x',
+  ])('another author still asks: %s', (command) => {
+    expect(classifyCommand(command).ask ?? '', command).toMatch(/someone else/);
   });
 
   it.each([

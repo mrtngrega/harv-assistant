@@ -219,3 +219,51 @@ describe('the same rules, in general', () => {
     expect(classifyCommand(`ssh ${WIN} "Format-Volume -DriveLetter C"`, '', ps).tier).not.toBe('green');
   });
 });
+
+// The 2026-12-01 audit of every risky step since the 26 Nov gate rework (the notebook's printer setup).
+describe('the 2026-12-01 audit', () => {
+  it('a script written here, copied there and run there is judged by what it does', () => {
+    const run = (body: string) =>
+      classifyCommand(
+        [
+          `cat > /tmp/c7.ps1 <<'EOF'`,
+          body,
+          `EOF`,
+          `scp -q /tmp/c7.ps1 ${WIN}:C:/Users/User/c7.ps1; ssh -o BatchMode=yes ${WIN} 'powershell -NoProfile -ExecutionPolicy Bypass -File C:/Users/User/c7.ps1'`,
+        ].join('\n'),
+      );
+    const task = run(`Register-ScheduledTask -TaskName Once -Action $a -Principal $p -Force`);
+    expect(task.ask).toMatch(/system setting, a service, startup or power/);
+    expect(task.remote).toBe(WIN);
+    expect(run(`Get-Printer | Select Name`).ask).toBeUndefined();
+  });
+
+  it('a local script copied there and run is read here', () => {
+    const v = classifyCommand(`scp "${cleanup}" ${WIN}:c.ps1; ssh ${WIN} 'powershell -File c.ps1'`);
+    expect(v.ask).toBeUndefined();
+    const v2 = classifyCommand(`scp "${cleanup}" ${WIN}:cleanup.ps1; ssh ${WIN} 'powershell -File cleanup.ps1'`);
+    expect(v2.ask).toMatch(/uninstalls/);
+  });
+
+  it('read-only ssh behind loops, timers and output filters only reads', () => {
+    for (const c of [
+      `ssh -o BatchMode=yes ${FED} 'lpstat -o -p 2>&1' 2>&1 | grep -v -E "^x"`,
+      `ssh ${FED} 'hostname; whoami' 2>&1 | tail -3`,
+      `for i in 1 2 3; do /usr/bin/time -f "%es" ssh -o BatchMode=yes ${WIN} 'hostname; whoami' 2>&1 | tail -3; done`,
+      `timeout 30 ssh ${FED} uptime`,
+    ])
+      expect(classifyCommand(c).tier, c).toBe('green');
+  });
+
+  it('…but a change in the loop, a file written here or a substitution is not', () => {
+    for (const c of [
+      `for i in 1 2; do ssh ${FED} 'rm -rf ~/x'; done`,
+      `ssh ${FED} hostname | grep x > out.txt`,
+      `ssh ${FED} hostname | tee out.txt`,
+      `for f in $(rm -rf /tmp/y); do ssh ${FED} hostname; done`,
+      `time ssh ${FED} 'sudo systemctl stop sshd'`,
+    ])
+      expect(classifyCommand(c).tier, c).not.toBe('green');
+    expect(classifyCommand(`for i in 1; do ssh ${FED} 'sudo systemctl stop sshd'; done`).ask).toMatch(/system setting/);
+  });
+});

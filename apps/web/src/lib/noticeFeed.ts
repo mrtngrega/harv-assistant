@@ -226,6 +226,9 @@ export function startNotices() {
           actions: [{ label: 'OK' }],
         });
         break;
+      case 'memory.notice':
+        notice({ key: `memory:${msg.message}`, level: 'normal', icon: '✎', line: msg.message });
+        break;
       case 'schedule.ran':
         notice({
           key: `schedule:${msg.task.id}`,

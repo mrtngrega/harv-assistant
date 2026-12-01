@@ -29,11 +29,15 @@ Every step Harv takes passes a gate built on Claude Code's hooks, which can't be
 - **Ask:** steps beyond your request wait in the chat with one line saying exactly what waits: uninstalling, drivers, the registry, services and startup, killing programs you didn't mention, force pushes, sending messages nobody asked for, risky desktop clicks. Answer yes or no in your own words, or with the Yes / No buttons.
 - **Never:** per-token billing; reading your login secrets (Claude's credentials, browser profiles, password stores, SSH private keys, `.env` files); wiping the system disk.
 
+**Giving access:** say it in your own words ("you have full access to this PC", "don't ask, do all of it", "you have my approval") and Harv stops asking for those steps for the rest of that chat, across restarts too. Say "always" or "from now on" and it becomes a lasting rule for every chat, listed in Settings › Safety › Your rules, where you can remove it (or tell him to take it back). The three "never" items never lift.
+
 Settings › Safety also holds your read-only folders (Harv never changes them) and the backups.
 
 ## Memory
 
 Harv keeps plain Markdown notes about you in `%USERPROFILE%\.harv\memory`. A few core notes (who you are, how you like answers) are in every chat; the rest come in when their topic does. Tell him things ("remember that…"), correct him ("that's not true any more"), or open the files and edit them yourself. A quiet "from memory: …" line shows which notes a message brought in.
+
+**Memory care** (Settings › What Harv can do › Memory, both on by default): half an hour after a chat goes quiet, one small pass saves what Harv didn't note himself (a "noted: …" line in the chat); and once a day, while you're away from the PC, the notes are tidied: merged, split and updated, with a backup first.
 
 ## Projects
 
@@ -99,7 +103,7 @@ New skills: ask Harv ("find a skill for…"); he reviews one before anything is 
 
 ## Plan limits
 
-The stats panel shows your 5-hour session and weekly usage. Harv warns at 75% and 90%, says when a big task may not fit, and near 90% finishes the step and stops cleanly. When a limit is reached he **pauses**: new messages queue, the reset time shows, and the queue runs by itself after the reset. He never switches to anything paid.
+The stats panel shows your 5-hour session and weekly usage. Harv warns at 75% and 90%, says when a big task may not fit, works on in small finished steps, and at 97% finishes the step and stops fully (never past 98%). When a limit is reached he **pauses**: new messages queue, the reset time shows, and the queue runs by itself after the reset. He never switches to anything paid.
 
 ## Shortcuts
 

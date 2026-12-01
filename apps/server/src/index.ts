@@ -39,6 +39,8 @@ import { deviceRoutes } from './routes/devices.ts';
 import { fileRoutes } from './routes/files.ts';
 import { systemRoutes } from './routes/system.ts';
 import { wsRoute } from './ws.ts';
+import { MemoryCare } from './agent/memoryCare.ts';
+import { idleSeconds } from './metrics/idle.ts';
 
 // Stripped by envFirst.ts before every other import; strip again in case a module set one since.
 const removed = [...new Set([...removedAtStart, ...stripBilledCredentials()])];
@@ -195,12 +197,19 @@ const router = new Router(
   () => meter.weeklyPercent(),
   () => loadSettings().allowFable,
 );
+const care: { ref?: MemoryCare } = {};
 const chats = new ChatManager(
   store,
   gate,
   router,
   meter,
-  (msg) => broadcast(msg),
+  (msg) => {
+    broadcast(msg);
+    // Memory care: a chat quiet for a while gets its new turns read for notes Harv didn't save.
+    // (Made further down: a turn that runs during startup, like a missed scheduled task, finds it not there yet.)
+    if (msg.type === 'chat.started') care.ref?.turnStarted(msg.tabId);
+    if (msg.type === 'chat.done') care.ref?.turnEnded(msg.tabId);
+  },
   (status) => broadcast({ type: 'harv.status', status, detail: chats.statusDetail }),
 );
 // Scheduled tasks (docs/PLAN.md §6s C4): run by this server, on this device.
@@ -225,6 +234,29 @@ chats.desktopArea = () => windowsMcp.area();
 onSettingsChange((before, after) => {
   if (before.desktopControl !== after.desktopControl || before.desktopScreen !== after.desktopScreen) chats.reloadSessions();
 });
+// A rule Harv added on the user's word (safety/gate.ts allow) shows in Settings › Safety at once.
+onSettingsChange((before, after) => {
+  if (JSON.stringify(before.permissions) !== JSON.stringify(after.permissions)) broadcast({ type: 'settings', settings: after });
+});
+// Memory care (agent/memoryCare.ts): notes from quiet chats, and a daily tidy while the user is away.
+const memoryCare = new MemoryCare({
+  settings: () => loadSettings(),
+  chat: (id) => {
+    const s = store.snapshot(id);
+    const project = store.projectOf(id)?.name;
+    return s ? { lines: s.lines, ...(project ? { project } : {}) } : null;
+  },
+  note: (tabId, text) => chats.notice(tabId, text),
+  notice: (message) => broadcast({ type: 'memory.notice', message }),
+  busy: () => chats.status !== 'idle',
+  sessionPercent: () => meter.sessionMeter()?.percent,
+  idleSec: idleSeconds,
+  projects: () => store.projects().map((p) => p.name),
+  log: (message) => app.log.info(message),
+  tidyHere: true,
+});
+memoryCare.start();
+care.ref = memoryCare;
 // Harv's own skills: harv/skills → ~/.claude/skills, only what changed (docs/PLAN.md §6ab).
 try {
   const written = installOwnSkills();
@@ -331,6 +363,7 @@ app.addHook('onClose', async () => {
   metrics.stop();
   meter.stop();
   scheduler.stop();
+  memoryCare.stop();
   terminals.closeAll();
   gemini.close();
   chats.closeAll();

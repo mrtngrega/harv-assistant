@@ -319,6 +319,40 @@ export function recall(names: string[], search: string | undefined, dir = MEMORY
   );
 }
 
+/**
+ * "today", "yesterday", "tomorrow" (and the Slovak dnes, včera, zajtra) as the date they meant: a note read a
+ * month later can't tell which day "today" was (2026-12-01, an idea from Claude Code's memory consolidation).
+ */
+export function absoluteDates(text: string, now = Date.now()): string {
+  const at = (days: number) => day(now + days * 86_400_000);
+  const words: [RegExp, number][] = [
+    [/(?<![\p{L}\p{N}])(today|dnes|dnešok)(?![\p{L}\p{N}])/giu, 0],
+    [/(?<![\p{L}\p{N}])(yesterday|včera|vcera)(?![\p{L}\p{N}])/giu, -1],
+    [/(?<![\p{L}\p{N}])(tomorrow|zajtra)(?![\p{L}\p{N}])/giu, 1],
+  ];
+  // English reads "on 2026-12-01"; in a Slovak sentence the bare date fits.
+  return words.reduce(
+    (t, [re, days]) => t.replace(re, (w) => (/^(today|yesterday|tomorrow)$/i.test(w) ? `on ${at(days)}` : at(days))),
+    text,
+  );
+}
+
+/**
+ * Writes a note as given, header and all, without remember's growing keys (the memory tidy, which may also
+ * trim keys and projects). The caller checks the size.
+ */
+export function writeNote(
+  name: string,
+  note: { about?: string; keys?: string[]; always?: boolean; projects?: string[]; body: string },
+  dir = MEMORY_DIR,
+): string {
+  const slug = toSlug(name);
+  if (!slug) throw new Error('The memory needs a name with letters or digits.');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, `${slug}.md`), serialize({ ...note, updated: day(Date.now()), body: absoluteDates(note.body) }), 'utf8');
+  return slug;
+}
+
 export function remember(
   name: string,
   content: string,
@@ -352,7 +386,7 @@ export function remember(
         ),
       ].filter(Boolean),
       updated: day(Date.now()),
-      body: parseMemory(slug, content).body,
+      body: absoluteDates(parseMemory(slug, content).body),
     }),
     'utf8',
   );

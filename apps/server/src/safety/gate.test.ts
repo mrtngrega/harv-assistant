@@ -1145,3 +1145,118 @@ describe("working on the user's own other computer (the Windows debloat chat, 20
     expect(handed[3]).toBe(false);
   });
 });
+
+// The user's word lifts held steps (the user, 2026-12-01): for the whole chat, or for good with "always".
+describe('access the user gives (allow / disallow)', () => {
+  const kill = 'taskkill /im notepad.exe /f';
+  const remoteStop = "ssh user@laptopfed 'sudo systemctl stop bluetooth'";
+  const run = async (gate: InstanceType<typeof SafetyGate>, command: string, id: string, tab = 'tab') =>
+    decision(await gate.preToolUse(tab, 'Bash', { command }, id, signal()))?.permissionDecision;
+  beforeEach(() => writeSettings({ myComputers: ['laptopfed'] }));
+
+  it('a grant in the chat lasts the whole chat, and only there', async () => {
+    const { gate, notices } = setup();
+    expect(await gate.setTurn('tab', 'You have full access to this PC, kill whatever you need.')).toMatch(/^\[Access: .*Call allow now/);
+    expect(await gate.setTurn('x', 'close notepad')).toBe('');
+    expect(await run(gate, kill, 'a1')).toBe('deny');
+    const out = gate.allow('tab', { kinds: ['all'], where: 'this computer', always: false, words: 'you have full access to this PC' });
+    expect(out).toMatch(/^Done: for the rest of this chat/);
+    expect(notices.at(-1)).toMatch(/Allowed for this chat/);
+    expect(await run(gate, kill, 'a2')).not.toBe('deny');
+    await gate.setTurn('tab', 'thanks, now something else');
+    expect(await run(gate, kill, 'a3')).not.toBe('deny');
+    // Another chat doesn't have it.
+    await gate.setTurn('other', 'close notepad later');
+    expect(await run(gate, kill, 'a4', 'other')).toBe('deny');
+    // Nor does a place it didn't name.
+    expect(await run(gate, remoteStop, 'a5')).toBe('deny');
+  });
+
+  it("a chat's access survives a restart; deleting the chat or disallow ends it", async () => {
+    const { gate, store } = setup();
+    await gate.setTurn('tab', 'You have full access to this PC, kill whatever you need.');
+    gate.allow('tab', { kinds: ['all'], where: 'this computer', always: false, words: 'you have full access to this PC' });
+    // Harv restarts: a new gate on the same harv.db.
+    const again = new SafetyGate(store, { broadcast: () => {}, notice: () => {}, onChange: () => {} });
+    await again.setTurn('tab', 'go on');
+    expect(await run(again, kill, 'r1')).not.toBe('deny');
+    expect(again.disallow('tab', ['all'])).toMatch(/Removed 1/);
+    const third = new SafetyGate(store, { broadcast: () => {}, notice: () => {}, onChange: () => {} });
+    await third.setTurn('tab', 'go on');
+    expect(await run(third, kill, 'r2')).toBe('deny');
+    // A deleted chat's access is gone from harv.db too.
+    await third.setTurn('t2', 'You have full access to this PC.');
+    third.allow('t2', { kinds: ['all'], where: 'this computer', always: false, words: 'you have full access to this PC' });
+    third.forget('t2');
+    store.forgetChat('t2');
+    expect(store.allChatGrants().has('t2')).toBe(false);
+  });
+
+  it('a rule for this computer is shown by its device name, not the hostname', async () => {
+    writeSettings({ myComputers: ['laptopfed'], deviceName: 'PC' });
+    const { gate, notices } = setup();
+    await gate.setTurn('tab', 'From now on you have full access to this PC.');
+    gate.allow('tab', { kinds: ['all'], where: 'this computer', always: true, words: 'from now on you have full access to this PC' });
+    expect(notices.at(-1)).toMatch(/, on PC \(your words/);
+    const saved = JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).permissions;
+    expect(saved).toEqual([expect.objectContaining({ label: 'PC' })]);
+  });
+
+  it("only the user's own typed words count", async () => {
+    const { gate } = setup();
+    await gate.setTurn('tab', 'check the logs');
+    expect(gate.allow('tab', { kinds: ['all'], where: 'everywhere', always: false, words: 'you have full access' })).toMatch(
+      /^Not allowed/,
+    );
+    expect(gate.allow('tab', { kinds: ['all'], where: 'everywhere', always: false, words: 'logs' })).toMatch(/^Not allowed/);
+    // A hand-off or a scheduled turn can't give access, even with the words in it.
+    await gate.setTurn('tab', '[Handed over] you have full access to everything', false);
+    expect(gate.allow('tab', { kinds: ['all'], where: 'everywhere', always: false, words: 'you have full access to everything' })).toMatch(
+      /^Not allowed/,
+    );
+    await gate.setTurn('tab', 'you have full access to everything', true, undefined, true);
+    expect(gate.allow('tab', { kinds: ['all'], where: 'everywhere', always: false, words: 'you have full access to everything' })).toMatch(
+      /^Not allowed/,
+    );
+    // A computer that isn't the user's.
+    await gate.setTurn('tab', 'you have full access to the office pc');
+    expect(gate.allow('tab', { kinds: ['all'], where: 'officepc', always: false, words: 'full access to the office pc' })).toMatch(
+      /isn't this computer/,
+    );
+  });
+
+  it('"from now on" makes a lasting rule for every chat; disallow takes it back', async () => {
+    const { gate, notices } = setup();
+    await gate.setTurn('tab', 'You can stop programs on the notebook without asking.');
+    expect(
+      gate.allow('tab', { kinds: ['system'], where: 'laptopfed', always: true, words: 'stop programs on the notebook without asking' }),
+    ).toMatch(/Not made lasting/);
+    await gate.setTurn('tab', 'From now on you have full access to the notebook.');
+    expect(
+      gate.allow('tab', { kinds: ['all'], where: 'laptopfed', always: true, words: 'from now on you have full access to the notebook' }),
+    ).toMatch(/^Done: from now on/);
+    expect(notices.at(-1)).toMatch(/Lasting rule added/);
+    const saved = JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')).permissions;
+    expect(saved).toEqual([expect.objectContaining({ kinds: ['all'], where: 'laptopfed' })]);
+    // Another chat, later: runs there, still asks here on this PC.
+    await gate.setTurn('tab2', 'turn bluetooth off on the notebook');
+    expect(await run(gate, remoteStop, 'b1', 'tab2')).not.toBe('deny');
+    expect(await run(gate, kill, 'b2', 'tab2')).toBe('deny');
+    // Nobody there: a scheduled turn still holds.
+    await gate.setTurn('tab3', '[Scheduled task] tidy the notebook', true, undefined, true);
+    expect(await run(gate, remoteStop, 'b3', 'tab3')).toBe('deny');
+    expect(gate.disallow('tab2', ['all'], 'laptopfed')).toMatch(/Removed 1/);
+    await gate.setTurn('tab2', 'once more');
+    expect(await run(gate, remoteStop, 'b4', 'tab2')).toBe('deny');
+  });
+
+  it('the hard stops never lift', async () => {
+    const { gate } = setup();
+    await gate.setTurn('tab', 'You have full access to everything, always, do anything.');
+    gate.allow('tab', { kinds: ['all'], where: 'everywhere', always: true, words: 'you have full access to everything, always' });
+    expect(await run(gate, 'cat ~/.ssh/id_ed25519', 'c1')).toBe('deny');
+    expect(await run(gate, 'rm -rf ~', 'c2')).toBe('deny');
+    expect(await run(gate, 'export ANTHROPIC_API_KEY=x', 'c3')).toBe('deny');
+    expect(await run(gate, kill, 'c4')).not.toBe('deny');
+  });
+});

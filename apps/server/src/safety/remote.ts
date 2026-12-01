@@ -1,3 +1,4 @@
+import { isGreenSegment } from './readOnly.ts';
 import { splitCommand, splitHeredocs, unquote, words } from './shell.ts';
 
 /**
@@ -30,7 +31,20 @@ const WRAPPER = /^(&|sudo|doas|env|if|elseif|else|for|foreach|while|try|\{|\()$|
 /** Where a segment's program is, past what wraps it, or -1. */
 export function programAt(ws: string[]): number {
   let i = 0;
-  while (i < ws.length && WRAPPER.test(unquote(ws[i]!)) && !isSsh(ws[i]!) && !isCopier(ws[i]!)) i++;
+  for (;;) {
+    while (i < ws.length && WRAPPER.test(unquote(ws[i]!)) && !isSsh(ws[i]!) && !isCopier(ws[i]!)) i++;
+    const w = unquote(ws[i] ?? '');
+    // `do ssh …`, `time ssh …`, `/usr/bin/time -f "%es" ssh …`, `timeout 30 ssh …` (the 2026-12-01 audit).
+    if (/^(do|then)$/.test(w)) i++;
+    else if (/^(\S*[\\/])?time$/.test(w)) {
+      i++;
+      while (/^-p$/.test(ws[i] ?? '') || /^-f$/.test(ws[i] ?? '')) i += ws[i] === '-f' ? 2 : 1;
+    } else if (w === 'timeout') {
+      i++;
+      while ((ws[i] ?? '').startsWith('-')) i++;
+      if (/^\d+\w?$/.test(ws[i] ?? '')) i++;
+    } else break;
+  }
   return i < ws.length ? i : -1;
 }
 
@@ -129,6 +143,10 @@ export function onlyReachesOut(local: string): boolean {
       .replace(/^[({]+|[)}]+$/g, '')
       .trim();
     if (!s || /^if\s*\(\s*\$\?\s*\)$/i.test(s) || /^\$\w+\s*=\s*@(['"])\1@$/.test(s)) return true;
+    // Loop lines around the ssh (`for i in 1 2 3; do ssh …; done`): nothing runs in them by itself.
+    if (/^(done|fi|then|else)$/.test(s) || (/^for\s+\w+\s+in\b/.test(s) && !/\$\(|`/.test(s))) return true;
+    // A local filter of what ssh printed (`2>&1 | tail -3`, `| grep -v x`) only reads (the 2026-12-01 audit).
+    if (!/>(?!\s*&\d)/.test(s.replace(/\d?>\s*(&\d|\/dev\/null|\$null|nul\b)/gi, '')) && isGreenSegment(s)) return true;
     const ws = words(s);
     const i = programAt(ws);
     return i >= 0 && isSsh(ws[i]!);

@@ -244,12 +244,18 @@ const EXCLUDED = [
   '**/LogMeIn Hamachi/**',
   '**/Tailscale/*state*',
 ];
-export const SECRET_EXCLUDE_GLOB = `!{${EXCLUDED.join(',')}}`;
+/**
+ * Claude Code's Grep splits its `glob` at whitespace, then splits at commas any piece without both braces
+ * (2026-12-01: `GitHub CLI` cut the group into `!{**\/.claude/.credentials.json`, and ripgrep refused every
+ * search). So the glob never holds whitespace: each blank becomes `?` (one character, the blank included).
+ */
+const noBlanks = (g: string): string => g.replace(/\s/g, '?');
+export const SECRET_EXCLUDE_GLOB = noBlanks(`!{${EXCLUDED.join(',')}}`);
 
 /** A negative glob of Harv's own (`!*.log`, `!{a,b}`) merged with the secret exclusion. */
 export function withSecretExclusion(glob: string): string {
   const own = glob.replace(/^!/, '').replace(/^\{(.*)\}$/, '$1');
-  return `!{${[own, ...EXCLUDED].join(',')}}`;
+  return noBlanks(`!{${[own, ...EXCLUDED].join(',')}}`);
 }
 
 /** `*.{ts,json}` → [`*.ts`, `*.json`] (one level, like ripgrep). */

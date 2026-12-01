@@ -84,6 +84,9 @@ export const HARV_TOOLS = [
   'mcp__harv__report_note',
   'mcp__harv__project_status',
   'mcp__harv__harv_db',
+  // The user's access for the gate: the gate itself checks their words (safety/gate.ts allow).
+  'mcp__harv__allow',
+  'mcp__harv__disallow',
   'mcp__harv__start_project',
   'mcp__harv__open_project',
   'mcp__harv__schedule_task',

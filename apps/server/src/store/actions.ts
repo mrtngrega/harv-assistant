@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import type { ActionEntry, ActionStatus, Tier } from '@harv/shared';
+import type { ActionEntry, ActionStatus, Permission, Tier } from '@harv/shared';
 
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
@@ -25,6 +25,10 @@ const SCHEMA = `
     summary TEXT NOT NULL,
     at      INTEGER NOT NULL,
     PRIMARY KEY (chat_id, n)
+  );
+  CREATE TABLE IF NOT EXISTS chat_grants (
+    chat_id TEXT PRIMARY KEY,
+    grants  TEXT NOT NULL
   );
 `;
 
@@ -146,6 +150,7 @@ export class ActionStore {
    */
   forgetChat(chatId: string): void {
     this.db.prepare('DELETE FROM held WHERE chat_id = ?').run(chatId);
+    this.db.prepare('DELETE FROM chat_grants WHERE chat_id = ?').run(chatId);
     this.db.prepare("UPDATE actions SET input = '{}', result = NULL WHERE chat_id = ?").run(chatId);
   }
 
@@ -156,6 +161,31 @@ export class ActionStore {
     })[];
     const out = new Map<string, HeldRow[]>();
     for (const { chat_id, ...item } of rows) out.set(chat_id, [...(out.get(chat_id) ?? []), item]);
+    return out;
+  }
+
+  /**
+   * The access the user gave in a chat ("full access to the notebook"): it lasts the whole chat, so a
+   * restart keeps it (2026-12-01). An empty list clears it. Unlike a yes, it was checked against their words once.
+   */
+  setChatGrants(chatId: string, grants: Permission[]): void {
+    if (grants.length)
+      this.db.prepare('INSERT OR REPLACE INTO chat_grants (chat_id, grants) VALUES (?, ?)').run(chatId, JSON.stringify(grants));
+    else this.db.prepare('DELETE FROM chat_grants WHERE chat_id = ?').run(chatId);
+  }
+
+  /** Every chat's access (read once at start). */
+  allChatGrants(): Map<string, Permission[]> {
+    const rows = this.db.prepare('SELECT chat_id, grants FROM chat_grants').all() as { chat_id: string; grants: string }[];
+    const out = new Map<string, Permission[]>();
+    for (const r of rows) {
+      try {
+        const list = JSON.parse(r.grants) as unknown;
+        if (Array.isArray(list)) out.set(r.chat_id, list as Permission[]);
+      } catch {
+        // A broken row gives no access.
+      }
+    }
     return out;
   }
 

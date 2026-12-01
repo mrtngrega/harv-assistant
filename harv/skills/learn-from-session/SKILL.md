@@ -34,6 +34,10 @@ One home per lesson, never two (a rule in two places drifts apart):
 | A trap of these computers (shells, paths, line endings, tools) | `harv/skills/diagnose/references/gotchas.md` in the Harv repo |
 | How one of Harv's own skills should work | that skill's `harv/skills/<name>/` in the Harv repo (never the copy in `~/.claude/skills`, which every start replaces) |
 
+**A written lesson only works where it loads.** `persona.md` and a project's `CLAUDE.md` load every session; a memory note loads by its index line or its topic; `gotchas.md` loads only when `diagnose` runs, so it holds traps you look up by symptom, never a habit that must change by default. A habit goes in an always-loaded place even when it was a computer trap.
+
+**Written once and broken again = make it a check, not a second note.** Before writing, search for the same lesson already written (memory, gotchas, rules). If it's there and was broken anyway, a note won't hold: make the step automatic or refused (a hook in the project's `.claude/settings.json`, a check in code, a script the routine runs), with cases that prove it, and leave the note one line pointing at the check. The Harv repo did this for backslash heredocs, `pgrep -f`, piped checks before a commit and the notebook keep-awake (2026-12-01).
+
 Write it the way the file already reads: short, plain, the rule first and the reason after ("**Why:** …" in memory). Edit the existing rule when one covers the area: tighten it, fix it, or replace it when the user changed their mind; delete a rule the lesson proves wrong. A new persona rule is the last choice (persona rule 13): first fold the lesson into a rule that covers the area; when one is truly needed, put it in the section it belongs to. Persona, dev rules and skills may be edited from any chat.
 
 ## 3. Save and say what changed

@@ -1,7 +1,16 @@
 import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { BACKDROPS, COMPACT_ROWS, DEFAULT_SETTINGS, WARN_MARKS, type Backdrop, type HarvSettings } from '@harv/shared';
+import {
+  BACKDROPS,
+  COMPACT_ROWS,
+  DEFAULT_SETTINGS,
+  PERMISSION_KINDS,
+  WARN_MARKS,
+  type Backdrop,
+  type HarvSettings,
+  type Permission,
+} from '@harv/shared';
 import { HARV_HOME } from './paths.ts';
 import { osPath } from './platform.ts';
 
@@ -32,6 +41,37 @@ const strings = (v: unknown, fallback: string[], lower = false): string[] =>
       ]
     : fallback;
 
+/** The user's lasting gate rules: only known kinds, a place and their words (a broken entry is dropped). */
+const permissions = (v: unknown, fallback: Permission[]): Permission[] => {
+  if (!Array.isArray(v)) return fallback;
+  const out: Permission[] = [];
+  for (const p of v as Record<string, unknown>[]) {
+    if (!p || typeof p !== 'object') continue;
+    const kinds = Array.isArray(p.kinds)
+      ? [
+          ...new Set(
+            (p.kinds as unknown[]).filter(
+              (k): k is Permission['kinds'][number] => k === 'all' || (typeof k === 'string' && Object.hasOwn(PERMISSION_KINDS, k)),
+            ),
+          ),
+        ]
+      : [];
+    const where = typeof p.where === 'string' ? p.where.trim() : '';
+    const words = typeof p.words === 'string' ? p.words.trim().slice(0, 300) : '';
+    if (!kinds.length || !where || !words) continue;
+    const added = typeof p.added === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(p.added) ? p.added : '';
+    const label = typeof p.label === 'string' ? p.label.trim().slice(0, 40) : '';
+    out.push({
+      kinds,
+      where: osPath.isAbsolute(where) ? osPath.normalize(where) : where.toLowerCase(),
+      words,
+      added,
+      ...(label ? { label } : {}),
+    });
+  }
+  return out;
+};
+
 /** Keeps only valid values, so a hand-edited or partial file never breaks Harv. */
 export function cleanSettings(raw: Raw, base: HarvSettings = DEFAULT_SETTINGS): HarvSettings {
   const rows = Array.isArray(raw.compactRows) ? COMPACT_ROWS.filter((r) => (raw.compactRows as unknown[]).includes(r)) : base.compactRows;
@@ -42,6 +82,7 @@ export function cleanSettings(raw: Raw, base: HarvSettings = DEFAULT_SETTINGS): 
     return path === '' ? '' : osPath.isAbsolute(path) ? osPath.normalize(path) : fallback;
   };
   return {
+    permissions: permissions(raw.permissions, base.permissions),
     protectedPaths: strings(raw.protectedPaths, base.protectedPaths),
     myComputers: strings(raw.myComputers, base.myComputers, true),
     backupDays: num(raw.backupDays, 1, 365, base.backupDays),
@@ -75,6 +116,8 @@ export function cleanSettings(raw: Raw, base: HarvSettings = DEFAULT_SETTINGS): 
     restoreTabs: bool(raw.restoreTabs, base.restoreTabs),
     watchdog: bool(raw.watchdog, base.watchdog),
     watchdogIgnored: strings(raw.watchdogIgnored, base.watchdogIgnored, true),
+    memoryExtract: bool(raw.memoryExtract, base.memoryExtract),
+    memoryTidy: bool(raw.memoryTidy, base.memoryTidy),
     desktopControl: bool(raw.desktopControl, base.desktopControl),
     desktopScreen:
       typeof raw.desktopScreen === 'string' && /^(\\\\\.\\DISPLAY\d{1,2})?$/.test(raw.desktopScreen)

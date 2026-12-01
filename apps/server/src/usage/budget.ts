@@ -3,10 +3,11 @@ import type { CostGuide } from '../store/routes.ts';
 
 /**
  * Near the end of the 5-hour session Harv keeps its models (quality first) but says when a task
- * won't fit, and stops cleanly at SESSION_STOP_AT to wait for the reset (the user's rule, 2026-11-10).
+ * won't fit, and stops cleanly at SESSION_STOP_AT to wait for the reset (the user's rule, 2026-11-10;
+ * 90% until 2026-12-01, then "fully stop at 97–98": work right up to 97, stopped by 98).
  */
 export const SESSION_WARN_AT = 75;
-export const SESSION_STOP_AT = 90;
+export const SESSION_STOP_AT = 97;
 
 const clock = (ms: number) => new Date(ms).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 const state = (m: PlanMeter) => `${Math.round(m.percent)}% used${m.resetsAt ? `, resets at ${clock(m.resetsAt)}` : ''}`;

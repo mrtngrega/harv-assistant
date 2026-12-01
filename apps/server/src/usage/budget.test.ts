@@ -22,14 +22,20 @@ describe('the end of the session', () => {
     const note = sessionNote(at(80));
     expect(note).toMatch(/80% used, resets at \d\d:\d\d/);
     expect(note).toMatch(/may not fit/);
-    expect(note).toMatch(/stop cleanly at 90%/);
+    expect(note).toMatch(/stop cleanly at 97%/);
     expect(note).toMatch(/Same models and effort/);
   });
 
-  it('from 90% starts no bigger work and stops a running reply cleanly', () => {
-    expect(sessionNote(at(92))).toMatch(/won't fit.*suggest waiting for the reset/);
-    expect(stopNote(at(90))).toMatch(/Stop cleanly now: finish only the step you're on/);
-    expect(stopNote(at(90, null))).toContain('reached 90% used. Stop');
+  it('keeps working up to 97% (the user, 2026-12-01: "fully stop at 97–98")', () => {
+    expect(stopNote(at(92))).toBe('');
+    expect(stopNote(at(96))).toBe('');
+    expect(sessionNote(at(92))).toMatch(/stop cleanly at 97%/);
+  });
+
+  it('from 97% starts no bigger work and stops a running reply cleanly', () => {
+    expect(sessionNote(at(97))).toMatch(/won't fit.*suggest waiting for the reset/);
+    expect(stopNote(at(97))).toMatch(/Stop cleanly now: finish only the step you're on/);
+    expect(stopNote(at(97, null))).toContain('reached 97% used. Stop');
   });
 
   it('leaves a full meter to the pause', () => {

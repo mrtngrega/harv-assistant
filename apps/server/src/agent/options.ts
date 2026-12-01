@@ -172,7 +172,7 @@ const CODING_TOOLS = ['EnterWorktree', 'ExitWorktree', 'NotebookEdit', 'LSP', 'W
 // The rules themselves are persona rules 16–21, in the same prompt; this only adds what they lack
 // (the full review, K21 / S24: a 210-word copy sat in every prompt and had begun to drift).
 const SAFETY_NOTE =
-  "- Harv's safety gate checks every action as persona rules 16–21 say; when it holds a call, its note in the chat says what waits and what to do next." +
+  '- Harv\'s safety gate checks every action as persona rules 16–21 say; when it holds a call, its note in the chat says what waits and what to do next. When the user gives you access in their own words ("full access to…", "don\'t ask me for…", "from now on…"), call allow with those words at once, so nothing they already allowed is asked again; disallow when they take it back.' +
   (IS_WINDOWS ? '' : " sudo can't type a password here, so leave anything that needs it to the user.");
 
 /**
@@ -382,6 +382,10 @@ export function buildOptions(
             chat.images,
             chat.browser,
             chat.models,
+            {
+              allow: (req) => chat.gate.allow(chat.tabId, req),
+              disallow: (kinds, where) => chat.gate.disallow(chat.tabId, kinds, where),
+            },
           ),
           ...(chat.desktop ? { [DESKTOP_SERVER]: chat.desktop } : {}),
         }

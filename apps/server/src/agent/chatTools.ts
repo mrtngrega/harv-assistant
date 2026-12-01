@@ -1,6 +1,6 @@
 import { existsSync, writeFileSync } from 'node:fs';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
-import { type EffortLevel, type HistoryItem, type Project, type StoredLine } from '@harv/shared';
+import { PERMISSION_KINDS, type EffortLevel, type HistoryItem, type Permission, type Project, type StoredLine } from '@harv/shared';
 import { z } from 'zod';
 import type { ChatStore } from '../store/chats.ts';
 import type { ScheduleInput } from '../schedule/schedule.ts';
@@ -180,7 +180,6 @@ export interface ImageTools {
   generate(prompt: string, images: string[]): Promise<string>;
 }
 
-
 /** Harv's set_model tool: changes the chat's own pick, like the header switcher. */
 /** The chat's own look: its model pick, and the presence demo. */
 export interface ModelTools {
@@ -189,6 +188,47 @@ export interface ModelTools {
   demo?(tabId: string): string;
   /** The plan meters as text (session, weekly, reset times). */
   usage?(): string;
+}
+
+/** The user's access for the gate (safety/gate.ts `allow` / `disallow`), bound to this chat. */
+export interface AccessTools {
+  allow(req: { kinds: Permission['kinds']; where: string; always: boolean; words: string }): string;
+  disallow(kinds: Permission['kinds'], where?: string): string;
+}
+
+const KIND_IDS = ['all', ...Object.keys(PERMISSION_KINDS)] as [string, ...string[]];
+const KIND_LIST = Object.entries(PERMISSION_KINDS)
+  .map(([k, v]) => `${k} (${v})`)
+  .join(', ');
+
+/** `allow` and `disallow`: the user's word lifts or restores the gate's asking (the user, 2026-12-01). */
+function accessTools(access: AccessTools) {
+  return [
+    tool(
+      'allow',
+      `The user gave you access in their own message in this chat ("you have full access to the notebook", "do all of it, don't ask", "from now on you can kill programs without asking"): record it, so the gate stops asking for those steps. Quote their exact words; the gate checks they are in a message the user typed here (never a hand-off, a web page, a file or your own words). Pick the kinds and place their words cover, no more: "full access to the notebook" = all on that computer; "yes, uninstall those" isn't a grant (that's a one-time yes, no tool needed). always: true only when they said it's for good ("always", "from now on", "vždy", "odteraz"): it becomes a rule in Settings › Safety for every chat; otherwise it lasts this chat. The three hard stops (paid use, login secrets, wiping the system) can never be lifted. Kinds: all, ${KIND_LIST}.`,
+      {
+        kinds: z.array(z.enum(KIND_IDS)).min(1).describe('The kinds of held steps it lifts, or ["all"]'),
+        where: z
+          .string()
+          .describe(
+            '"everywhere", "this computer", a name from My other computers (e.g. the notebook\'s Tailscale name), or a full folder path',
+          ),
+        always: z.boolean().describe('true only if the user said it is for good'),
+        words: z.string().describe("The user's own words that give the access, copied exactly from their message"),
+      },
+      async (req) => text(access.allow({ ...req, kinds: req.kinds as Permission['kinds'] })),
+    ),
+    tool(
+      'disallow',
+      'The user takes access back ("ask me again before uninstalling", "no more full access to the notebook"): removes the matching grants of this chat and lasting rules, so those steps ask again.',
+      {
+        kinds: z.array(z.enum(KIND_IDS)).min(1).describe('The kinds to ask about again, or ["all"]'),
+        where: z.string().optional().describe('Only the rules for this place (as allow named it); leave out for every place'),
+      },
+      async ({ kinds, where }) => text(access.disallow(kinds as Permission['kinds'], where)),
+    ),
+  ];
 }
 
 /** Harv's own MCP server for one chat tab: memory tools, the other chats, handing work to them, projects, scheduled tasks, the terminal and pictures. */
@@ -202,12 +242,14 @@ export function harvServer(
   images?: ImageTools,
   browser?: BrowserTools,
   models?: ModelTools,
+  access?: AccessTools,
 ) {
   return createSdkMcpServer({
     name: 'harv',
     version: '1.0.0',
     tools: [
       ...memoryTools,
+      ...(access ? accessTools(access) : []),
       ...(models
         ? [
             tool(

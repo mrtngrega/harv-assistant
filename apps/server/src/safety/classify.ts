@@ -831,11 +831,66 @@ function elevates(text: string): boolean {
   });
 }
 
-/** Commits as another author: `--author=…`, `-c user.name=…`, or setting user.name/email. */
+/** The user's own git identities: git's global name and email, and their GitHub login (for its noreply address). */
+let own: { names: string[]; emails: string[]; login?: string } | undefined;
+function ownIdentity(): NonNullable<typeof own> {
+  if (own) return own;
+  const read = (cmd: string, args: string[]) => {
+    const r = spawnSync(cmd, args, { encoding: 'utf8', timeout: 8000, windowsHide: true });
+    return r.status === 0 ? r.stdout.trim().toLowerCase() : '';
+  };
+  const name = read('git', ['config', '--global', 'user.name']);
+  const email = read('git', ['config', '--global', 'user.email']);
+  const login = read('gh', ['api', 'user', '-q', '.login']) || undefined;
+  own = { names: [name, login ?? ''].filter(Boolean), emails: [email].filter(Boolean), login };
+  return own;
+}
+/** For tests: set the user's identities instead of reading git and gh. */
+export function setOwnIdentity(identity: typeof own): void {
+  own = identity;
+}
+
+/** Stands for a shell variable filled from `gh api user` (the logged-in GitHub user: the user). */
+const SELF = '§self§';
+/** Is this author value (a name, an email or `Name <email>`) the user themselves? */
+function isOwnAuthor(raw: string, selfVars: Set<string>): boolean {
+  let value = raw.trim().replace(/^(["'])([\s\S]*)\1$/, '$2');
+  value = value.replace(/\$\{?(\w+)\}?/g, (m, v: string) => (selfVars.has(v) ? SELF : m));
+  if (/\$|`/.test(value)) return false; // a variable or substitution the gate can't see
+  const me = ownIdentity();
+  const isOwn = (part: string) => {
+    const p = part.trim().toLowerCase();
+    if (!p) return true;
+    if (p === SELF || me.names.includes(p) || me.emails.includes(p)) return true;
+    const noreply = /^(?:(?:\d+|§self§)\+)?([^@\s]+)@users\.noreply\.github\.com$/.exec(p);
+    return !!noreply && (noreply[1] === SELF || noreply[1] === me.login);
+  };
+  const m = /^([^<]*)<([^>]*)>$/.exec(value);
+  return m ? isOwn(m[1]!) && isOwn(m[2]!) : isOwn(value);
+}
+
+const AUTHOR_VALUE = String.raw`("[^"\n]*"|'[^'\n]*'|[^\s;&|]+)`;
+/**
+ * Commits as another author: `--author=…`, `-c user.name=…`, `GIT_AUTHOR_*=…`, or setting user.name/email.
+ * The user's own identities don't count (2026-12-01: a public release signed with their GitHub noreply
+ * address was held as "someone else" and the job rule didn't cover it).
+ */
 function signsAsSomeoneElse(text: string): boolean {
-  return /\bgit\b[^|;&\n]*(\s--author[=\s]|\s-c\s+user\.(name|email)=)|\bgit\s+config\s+(--(global|local|system)\s+)?user\.(name|email)\s+["']?[^\s"'-]/i.test(
-    text,
-  );
+  const values: string[] = [];
+  const grab = (re: RegExp, group: number) => {
+    for (const m of text.matchAll(re)) values.push(m[group]!);
+  };
+  // Every flag of a git line (two `-c`s in one commit), so each git line is searched on its own.
+  for (const line of text.match(/\bgit\b[^|;&\n]*/gi) ?? []) {
+    for (const m of line.matchAll(new RegExp(String.raw`\s(?:--author[=\s]+|-c\s+user\.(?:name|email)=)${AUTHOR_VALUE}`, 'gi')))
+      values.push(m[1]!);
+  }
+  grab(new RegExp(String.raw`\bgit\s+config\s+(?:--(?:global|local|system)\s+)?user\.(?:name|email)\s+(?!-)${AUTHOR_VALUE}`, 'gi'), 1);
+  grab(new RegExp(String.raw`\bGIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL)\s*=\s*${AUTHOR_VALUE}`, 'gi'), 1);
+  if (!values.length) return false;
+  // `L=$(gh api user -q .login)`: filled with the logged-in GitHub user's own login or id.
+  const selfVars = new Set([...text.matchAll(/\b(\w+)=\$\(\s*gh\s+api\s+user\b[^)]*\)/g)].map((m) => m[1]!));
+  return values.some((v) => !isOwnAuthor(v, selfVars));
 }
 
 /**
@@ -891,7 +946,6 @@ const ASK_LIST: [Rule, string][] = [
     /\b(new|set)-netfirewallrule\b|\bnetsh\s+advfirewall\s+firewall\s+(add|set)\b|\bfirewall-cmd\b[^|;&\n]*--(add|remove)|\bufw\s+(allow|deny|delete)\b/i,
     'It changes the firewall.',
   ],
-  [/\bGIT_(AUTHOR|COMMITTER)_(NAME|EMAIL)\s*=/i, 'It signs the work as someone else (another author).'],
   [/\b(gh|glab)\s+(release|repo|gist|secret|variable|label)\s+delete\b/i, 'It deletes something on the git server.'],
   [
     /\bsqlite3\b[^|;&\n]*\.harv[\\/][^|;&\n]*\b(delete|update|insert|drop|alter|vacuum|create|replace)\b/i,
@@ -951,8 +1005,42 @@ interface RemoteJudged {
   running: string;
 }
 
-function judgeRemote(part: RemotePart, summary: string, ctx: ClassifyContext): RemoteJudged {
+/**
+ * The scripts this command copies to another computer and runs there, as text: from a heredoc in the
+ * same command (`cat > /tmp/x.ps1 <<EOF … EOF; scp /tmp/x.ps1 host:; ssh host powershell -File x.ps1`)
+ * or a local file it copies. 2026-12-01: a scheduled task with admin rights ran on the notebook unseen,
+ * because only "sends data" was judged, never what the copied script does.
+ */
+function scriptsSentAndRun(local: string, part: RemotePart): string {
+  const names = scriptsRun(part.text, '/').map((p) => (p.split(/[\\/]/).pop() ?? '').toLowerCase());
+  if (!names.length) return '';
+  const out: string[] = [];
+  const heredocs = splitHeredocs(local).bodies.filter((b) => DATA_RUNNERS.has(b.runner));
+  for (const name of new Set(names)) {
+    if (heredocs.length && writtenBy(local, name)) {
+      out.push(...heredocs.map((b) => b.text));
+      continue;
+    }
+    // A local file copied there with scp (or plink's pscp): read it here.
+    for (const segment of splitCommand(local).filter((s) => /(^|[\\/\s])p?scp(\.exe)?\s/i.test(s))) {
+      for (const w of words(segment).map(unquote)) {
+        if ((w.split(/[\\/]/).pop() ?? '').toLowerCase() !== name || /^[^\\/]*@|^\w{2,}:/.test(w)) continue;
+        const file = fullPath(w, WORKSPACE);
+        try {
+          if (existsSync(file) && statSync(file).size <= MAX_SCRIPT_BYTES) out.push(readFileSync(file, 'utf8'));
+        } catch {
+          /* Unreadable: judged by what's typed. */
+        }
+      }
+    }
+  }
+  return out.join('\n');
+}
+
+function judgeRemote(part: RemotePart, summary: string, ctx: ClassifyContext, local = ''): RemoteJudged {
   let text = part.text;
+  const sent = scriptsSentAndRun(local, part);
+  if (sent) text = `${text}\n${sent}`;
   if (part.input) {
     const file = fullPath(part.input, ctx.project ?? WORKSPACE);
     try {
@@ -978,7 +1066,7 @@ export function classifyCommand(command: string, description = '', ctx: Classify
   // (the Windows debloat chat, 2026-11-22: a log read on the notebook was held as a change to this
   // PC's Windows folder). The hard stops count there too.
   const { local, remote } = splitRemote(command);
-  const there = remote.map((part) => judgeRemote(part, summary, ctx));
+  const there = remote.map((part) => judgeRemote(part, summary, ctx, local));
   const stop = there.find((r) => r.verdict.tier === 'blocked');
   if (stop) return { ...stop.verdict, summary, targets: [] };
   const typed = classifyCommandAsIs(asRun(local), summary, ctx);

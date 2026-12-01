@@ -81,6 +81,32 @@ export function Pictures() {
   );
 }
 
+/** Settings › Memory: the two memory-care passes (server agent/memoryCare.ts), per computer. */
+function MemoryCare() {
+  const { memoryExtract, memoryTidy } = useSettings();
+  const onWindows = useConnection().platform === 'windows';
+  return (
+    <Sub title="Memory">
+      <Toggle
+        on={memoryExtract}
+        label="Save notes from finished chats"
+        hint="Half an hour after a chat goes quiet, one small Haiku pass adds what I didn't note myself (it only adds, never deletes). About 0.2–0.5% of a session per chat."
+        onChange={(on) => updateSettings({ memoryExtract: on })}
+      />
+      <Toggle
+        on={memoryTidy}
+        label="Tidy my notes once a day"
+        hint={
+          onWindows
+            ? 'At most once a day, after 5 chats, while you are away: one Sonnet pass merges, splits and updates the notes, with a backup first. About 1–2% of a session.'
+            : 'At most once a day, after 5 chats, once Harv has been quiet a while: one Sonnet pass merges, splits and updates the notes, with a backup first. About 1–2% of a session.'
+        }
+        onChange={(on) => updateSettings({ memoryTidy: on })}
+      />
+    </Sub>
+  );
+}
+
 /** Settings › Watchdog: on/off and the programs it ignores (alerts show as toasts, not here). */
 export function Watchdog() {
   const { watchdog, watchdogIgnored } = useSettings();
@@ -317,11 +343,9 @@ export function AbilitiesSection() {
         <DesktopControl />
         <VoiceSettings />
         <Pictures />
-        {(
-          <>
-          </>
-        )}
+        {<></>}
         <Watchdog />
+        <MemoryCare />
         <ScheduledTasks />
       </Group>
     </>

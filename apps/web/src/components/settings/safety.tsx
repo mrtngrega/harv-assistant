@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { type BackupInfo } from '@harv/shared';
+import { PERMISSION_KINDS, permissionPlace, type BackupInfo, type Permission } from '@harv/shared';
 import { updateSettings, useSettings } from '../../lib/useHarvSocket.ts';
 import { safety } from '../../lib/safetyStore.ts';
 import { AddPath, Group, Note, PathList, Slider, Sub, useExample } from './controls.tsx';
@@ -124,6 +124,37 @@ export function ProtectedFolders() {
   );
 }
 
+/** The user's lasting rules for the gate: made by Harv on their word ("from now on…"), removed here. */
+export function YourRules() {
+  const { permissions } = useSettings();
+  const label = (p: Permission) => {
+    const what = p.kinds.includes('all') ? 'Everything that asks' : p.kinds.map((k) => (k === 'all' ? k : PERMISSION_KINDS[k])).join(', ');
+    return `${what.charAt(0).toUpperCase()}${what.slice(1)}, ${permissionPlace(p)}`;
+  };
+  const keyOf = (p: Permission) => `${p.where}|${p.kinds.join(',')}|${p.added}`;
+  return (
+    <Sub title="Your rules">
+      <Note>
+        What Harv may do without asking, because you told him so for good (“from now on…”, “always…”). Access you give for one chat isn’t
+        listed: it ends with the chat. The three hard stops never lift.
+      </Note>
+      {permissions.length === 0 ? (
+        <Note>None yet.</Note>
+      ) : (
+        <PathList
+          items={permissions.map((p) => ({
+            key: keyOf(p),
+            title: label(p),
+            path: `“${p.words}”${p.added ? ` · ${p.added}` : ''}`,
+            label: `Remove: ${label(p)}`,
+          }))}
+          onRemove={(key) => updateSettings({ permissions: permissions.filter((p) => keyOf(p) !== key) })}
+        />
+      )}
+    </Sub>
+  );
+}
+
 /** The user's own other computers: SSH, scp and Taildrop there is their own work, not sending to someone. */
 export function MyComputers() {
   const { myComputers } = useSettings();
@@ -177,6 +208,7 @@ export function SafetySection() {
           />
           <BackupList />
         </Sub>
+        <YourRules />
         <ProtectedFolders />
         <MyComputers />
       </Group>

@@ -22,4 +22,6 @@ export type ProjectServerMessage =
   | { type: 'chat.project'; tabId: string; projectId: string | null }
   | { type: 'project.error'; message: string }
   /** Something project sync did or left alone (cloned from the other device, not pulled because of local work…), as a toast. */
-  | { type: 'project.notice'; message: string };
+  | { type: 'project.notice'; message: string }
+  /** Harv's memory care tidied the notes (agent/memoryCare.ts): one line on what changed. */
+  | { type: 'memory.notice'; message: string };

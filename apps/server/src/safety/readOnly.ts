@@ -9,7 +9,7 @@ const GREEN_COMMANDS = new Set(
     'select-object select where-object ? sort-object format-table ft format-list fl measure-object measure select-string sls test-path resolve-path ' +
     'split-path join-path out-string out-host write-output write-host convertto-json convertfrom-json compare-object group-object gci gc gps gsv gl gi ' +
     'free uptime ps lsblk lscpu lspci lsusb sensors id ss nproc realpath basename dirname lsof ' +
-    'fc-list nl md5sum sha1sum sha256sum sha512sum cksum column tr rev jq printf test [ true false identify'
+    'lpstat lpinfo fc-list nl md5sum sha1sum sha256sum sha512sum cksum column tr rev jq printf test [ true false identify'
   ).split(' '),
 );
 

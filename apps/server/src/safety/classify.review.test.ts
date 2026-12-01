@@ -14,7 +14,8 @@ const home = mkdtempSync(join(tmpdir(), 'harv-review-'));
 vi.stubEnv('HARV_HOME', home);
 const scratch = mkdtempSync(join(tmpdir(), 'harv-review-scratch-'));
 vi.stubEnv('HARV_TEMP', scratch);
-const { classifyCommand } = await import('./classify.ts');
+const { classifyCommand, setOwnIdentity } = await import('./classify.ts');
+setOwnIdentity({ names: ['alex'], emails: ['me@example.com'], login: 'alexdev' });
 const { isReadOnlyPowerShell } = await import('./readOnly.ts');
 
 afterAll(() => {
@@ -186,6 +187,21 @@ describe('S1: searching anywhere leaves the login secrets out', () => {
     }
     // A negative pattern of his own is merged with the exclusion.
     expect(String(classify('Grep', { pattern: 'x', glob: '!*.log' }).rewrite?.glob)).toMatch(/^!\{\*\.log,/);
+  });
+
+  it("the exclusion reaches ripgrep as one glob after Claude Code's split (whitespace, then commas)", () => {
+    // How Claude Code's Grep turns `glob` into --glob args (read from its binary, 2026-12-01).
+    const ccSplit = (r: string): string[] =>
+      r.split(/\s+/).flatMap((s) => (s.includes('{') && s.includes('}') ? [s] : s.split(',').filter(Boolean)));
+    for (const input of [
+      { pattern: 'x', path: 'package.json' },
+      { pattern: 'x', glob: '!*.log' },
+      { pattern: 'x', glob: '!{My Logs/**,*.tmp}' },
+    ]) {
+      const glob = String(classify('Grep', input).rewrite?.glob);
+      expect(ccSplit(glob), glob).toEqual([glob]);
+      expect(glob).toMatch(/GitHub\?CLI\/hosts\.yml/);
+    }
   });
 
   it('the pattern searched for is not a path ("credential" is a word to look for)', () => {

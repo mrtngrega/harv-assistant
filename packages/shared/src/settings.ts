@@ -27,8 +27,59 @@ export interface WallpaperInfo {
   gap?: { top: boolean; left: boolean };
 }
 
+/**
+ * What the gate's held steps are, for the user's lasting rules (Settings › Safety › Your rules). The
+ * three hard stops (paid use, login secrets, wiping the system) aren't here: nothing lifts them.
+ */
+export const PERMISSION_KINDS = {
+  kill: 'stop running programs',
+  uninstall: 'uninstall software',
+  driver: 'install or remove drivers',
+  registry: 'change the Windows registry',
+  system: 'change system settings, services, startup or power',
+  admin: 'run as administrator',
+  firewall: 'change the firewall or antivirus',
+  network: 'open the computer to the network',
+  gitServer: 'rewrite or delete on the git server',
+  author: 'sign work as another author',
+  systemFolders: 'change system or program folders',
+  readOnly: 'change your read-only folders',
+  harvData: "change Harv's own data",
+  sessions: "touch Claude Code's session history",
+  noBackup: "delete what can't be backed up",
+  hiddenCode: "run code Harv can't read first",
+  disk: 'erase a whole disk that isn’t the system disk',
+  sending: 'send things nobody asked to send',
+  desktop: 'risky desktop steps (Send, Buy, Delete…)',
+} as const;
+
+export type PermissionKind = keyof typeof PERMISSION_KINDS;
+
+/** One of the user's lasting rules: these kinds of held steps run without asking, in this place. */
+export interface Permission {
+  /** The kinds it lifts, or `all` (everything except the hard stops). */
+  kinds: (PermissionKind | 'all')[];
+  /** `everywhere`, a computer's name (lower case: this one's hostname or one of My other computers), or a full folder path. */
+  where: string;
+  /** The user's own words that made it. */
+  words: string;
+  /** YYYY-MM-DD. */
+  added: string;
+  /** For a rule on one computer: its name as the user sees it ("PC"), not its hostname. */
+  label?: string;
+}
+
+/** Where a rule applies, in plain words ("everywhere", "in C:\\Games", "on PC"). */
+export function permissionPlace(p: Pick<Permission, 'where' | 'label'>): string {
+  if (p.where === 'everywhere') return 'everywhere';
+  if (/^([a-z]:[\\/]|[\\/])/i.test(p.where)) return `in ${p.where}`;
+  return `on ${p.label || p.where}`;
+}
+
 /** ~/.harv/settings.json: shared by every dashboard window, the server and the safety gate. */
 export interface HarvSettings {
+  /** The user's lasting rules for the gate (made by Harv's `allow` tool on the user's word, removed in Settings). */
+  permissions: Permission[];
   /** Folders Harv may read but never change (the user's read-only list). */
   protectedPaths: string[];
   /**
@@ -116,6 +167,12 @@ export interface HarvSettings {
   /** Programs the watchdog never warns about (lowercase exe names, e.g. "blender.exe"). */
   watchdogIgnored: string[];
 
+  // Memory care
+  /** After a chat goes quiet, one small Haiku pass saves what Harv didn't note himself. */
+  memoryExtract: boolean;
+  /** At most once a day while the user is away: one Sonnet pass merges, splits and updates the notes. */
+  memoryTidy: boolean;
+
   /** This computer's name in Harv's notes and scheduled tasks ('' = the computer's name). */
   deviceName: string;
 
@@ -124,10 +181,10 @@ export interface HarvSettings {
   desktopControl: boolean;
   /** The monitor Harv works on (Windows device name, e.g. "\\.\DISPLAY2"); '' = the smallest. Others only when the user's message names one. */
   desktopScreen: string;
-
 }
 
 export const DEFAULT_SETTINGS: HarvSettings = {
+  permissions: [],
   protectedPaths: [],
   myComputers: [],
   backupDays: 30,
@@ -161,6 +218,8 @@ export const DEFAULT_SETTINGS: HarvSettings = {
   restoreTabs: true,
   watchdog: true,
   watchdogIgnored: [],
+  memoryExtract: true,
+  memoryTidy: true,
   deviceName: '',
   desktopControl: false,
   desktopScreen: '',

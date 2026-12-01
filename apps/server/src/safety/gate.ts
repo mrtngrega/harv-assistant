@@ -1,8 +1,28 @@
 import { SAY_FIRST_TAG } from './sayFirst.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { hostname } from 'node:os';
 import type { HookJSONOutput, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
-import type { ApprovalRequest, QuestionItem, SafetyServerMessage } from '@harv/shared';
+import {
+  PERMISSION_KINDS,
+  type ApprovalRequest,
+  type Permission,
+  type PermissionKind,
+  type QuestionItem,
+  type SafetyServerMessage,
+} from '@harv/shared';
+import { updateSettings } from '../settings.ts';
+import {
+  askKind,
+  covers,
+  describePermission,
+  givesAccess,
+  LASTING,
+  plainWords,
+  sameKinds,
+  THIS_COMPUTER,
+  type Place,
+} from './permissions.ts';
 import type { ActionStore, HeldRow } from '../store/actions.ts';
 import { createBackup, readBackup, restoreBackup, type Backup } from './backup.ts';
 import {
@@ -278,6 +298,10 @@ export class SafetyGate {
   private userTurn = new Map<string, boolean>();
   /** The user's last messages in each chat, oldest first: an earlier request for a job is the yes for its steps (auto mode). */
   private recentAsks = new Map<string, string[]>();
+  /** Everything the user typed in each chat (not hand-offs, scheduled turns or shares): what `allow` checks their words against. */
+  private said = new Map<string, string[]>();
+  /** Access the user gave in each chat ("full access to the notebook", "do it all"): lasts the whole chat. */
+  private chatGrants = new Map<string, Permission[]>();
   /** The Yes / No button the user pressed for the held steps (answerNext), until their message arrives. */
   private answers = new Map<string, { answer: 'yes' | 'no'; at: number }>();
   /** What Harv said just before the user's message: a yes to his plain-words question is a request. */
@@ -303,6 +327,14 @@ export class SafetyGate {
   ) {
     // What waited for a yes before a restart still waits (pass C, C12); a yes given before it is gone.
     this.held = actions.allHeld();
+    // Access the user gave in a chat lasts the whole chat, across a restart too (2026-12-01).
+    this.chatGrants = actions.allChatGrants();
+  }
+
+  private setChatGrants(tabId: string, grants: Permission[]): void {
+    if (grants.length) this.chatGrants.set(tabId, grants);
+    else this.chatGrants.delete(tabId);
+    this.actions.setChatGrants(tabId, grants);
   }
 
   /** Keeps a chat's held list in harv.db, so a restart doesn't forget it. */
@@ -323,6 +355,8 @@ export class SafetyGate {
     this.grants.delete(tabId);
     this.recentAsks.delete(tabId);
     this.userTurn.delete(tabId);
+    this.said.delete(tabId);
+    this.setChatGrants(tabId, []);
     this.saveHeld(tabId);
   }
 
@@ -402,12 +436,17 @@ export class SafetyGate {
     if (fromUser && text.trim() && !scheduled) {
       this.turnAt.set(tabId, { now: Date.now(), before: this.turnAt.get(tabId)?.now });
       this.recentAsks.set(tabId, [...(this.recentAsks.get(tabId) ?? []), text.slice(0, 600)].slice(-RECENT_ASKS));
+      this.noteSaid(tabId, text);
     }
     // Someone is there: Harv says what he'll do before his first tool call (nobody to tell otherwise).
     if (this.sayFirst && fromUser && text.trim() && !scheduled) this.preface.set(tabId, 'quiet');
     else this.preface.delete(tabId);
     if (!fromUser || !text.trim() || scheduled) return Promise.resolve('');
-    return this.answerHeld(tabId, text);
+    const access =
+      givesAccess(text) && !tabId.startsWith('review-')
+        ? `[Access: this message gives you access. Call allow now with the user's exact words (kinds and place no wider than they said; always: true only if they said it's for good), so nothing it covers is asked again. Then do the task.]\n`
+        : '';
+    return this.answerHeld(tabId, text).then((note) => access + note);
   }
 
   /**
@@ -426,7 +465,85 @@ export class SafetyGate {
     const before = this.turnText.get(tabId);
     this.turnText.set(tabId, before === undefined ? text : `${before}\n${text}`);
     this.heardAt.set(tabId, Date.now());
+    this.noteSaid(tabId, text);
     void this.answerHeld(tabId, text);
+  }
+
+  private noteSaid(tabId: string, text: string): void {
+    // A share from the phone (review-…) is someone else's text, not the user's words.
+    if (tabId.startsWith('review-') || !text.trim()) return;
+    this.said.set(tabId, [...(this.said.get(tabId) ?? []), text.slice(0, 4000)].slice(-200));
+  }
+
+  /**
+   * Harv's `allow` tool: the user gave access in this chat (whole chat), or for good (`always`: a rule in
+   * Settings › Safety). Only the user's own typed words count: `words` must be in one of their messages
+   * here, and `always` needs them to say so ("always", "from now on"). The hard stops are never held, so
+   * no rule reaches them. Returns what to tell Harv.
+   */
+  allow(tabId: string, req: { kinds: Permission['kinds']; where: string; always: boolean; words: string }): string {
+    if (this.userTurn.get(tabId) === false || this.unattended(tabId))
+      return 'Not allowed: only the user, in their own message in this chat, can give access (not a hand-off, a scheduled task or outside text).';
+    const words = plainWords(req.words);
+    if (words.length < 6) return 'Not allowed: quote the user’s own words that give the access (a few words, exactly as they wrote them).';
+    const said = this.said.get(tabId) ?? [];
+    if (!said.some((m) => plainWords(m).includes(words)))
+      return `Not allowed: "${req.words}" isn't in any message the user typed in this chat. Quote their words exactly, or ask them.`;
+    if (req.always && !LASTING.test(words))
+      return 'Not made lasting: the quoted words don’t say it’s for good ("always", "from now on", "vždy", "odteraz"…). Give it for this chat (always: false), or ask the user whether they mean always.';
+    const kinds = [...new Set(req.kinds)];
+    if (!kinds.length) return 'Not allowed: name at least one kind of step, or "all".';
+    const raw = req.where.trim();
+    const where = /^(everywhere|all|anywhere)$/i.test(raw)
+      ? 'everywhere'
+      : /^(this computer|here|this pc|local)$/i.test(raw)
+        ? THIS_COMPUTER
+        : /^([a-z]:[\\/]|[\\/]|~)/i.test(raw)
+          ? fullPath(raw)
+          : raw.toLowerCase();
+    if (where !== 'everywhere' && where !== THIS_COMPUTER && !/^([a-z]:[\\/]|[\\/])/i.test(where) && !isMyComputer(where))
+      return `Not allowed: "${raw}" isn't this computer or one of the user's own computers (Settings › Safety › My other computers). Use "everywhere", "this computer", a folder, or a name from that list.`;
+    // A rule for one computer shows its name as the user sees it ("PC"), not the hostname (rules sync to the other computer).
+    const label = where === THIS_COMPUTER ? loadSettings().deviceName.trim() || hostname() : '';
+    const rule: Permission = {
+      kinds,
+      where,
+      words: req.words.trim().slice(0, 300),
+      added: new Date().toISOString().slice(0, 10),
+      ...(label ? { label } : {}),
+    };
+    const what = describePermission(rule, PERMISSION_KINDS);
+    if (req.always) {
+      const rules = loadSettings().permissions;
+      updateSettings({ permissions: [...rules.filter((p) => !(p.where === rule.where && sameKinds(p.kinds, rule.kinds))), rule] });
+      this.hooks.notice(tabId, `Lasting rule added: ${what} (your words: “${rule.words}”). Remove it in Settings › Safety › Your rules.`);
+      return `Done: from now on these run without asking, in every chat: ${what}. The hard stops still hold. Tell the user in one line.`;
+    }
+    this.setChatGrants(tabId, [...(this.chatGrants.get(tabId) ?? []), rule]);
+    this.hooks.notice(tabId, `Allowed for this chat: ${what} (your words: “${rule.words}”).`);
+    return `Done: for the rest of this chat these run without asking: ${what}. The hard stops still hold. Run the held steps again now.`;
+  }
+
+  /** Removes the user's access (the chat's grants and the lasting rules that match), on their word. */
+  disallow(tabId: string, kinds: Permission['kinds'], where?: string): string {
+    const all = kinds.includes('all');
+    const hit = (p: Permission) => (all || p.kinds.some((k) => kinds.includes(k))) && (!where || p.where === where.toLowerCase());
+    const chat = this.chatGrants.get(tabId) ?? [];
+    const rules = loadSettings().permissions;
+    const left = rules.filter((p) => !hit(p));
+    this.setChatGrants(
+      tabId,
+      chat.filter((p) => !hit(p)),
+    );
+    if (left.length !== rules.length) updateSettings({ permissions: left });
+    const n = rules.length - left.length + chat.length - (this.chatGrants.get(tabId) ?? []).length;
+    return n ? `Removed ${n} grant(s): those steps ask again.` : 'Nothing matched: no grant or rule for that.';
+  }
+
+  /** A grant or rule that lifts this held step, by the user's word (never in turns nobody typed). */
+  private permitted(tabId: string, kind: PermissionKind | null, place: Place): Permission | undefined {
+    if (!kind || this.userTurn.get(tabId) === false || this.unattended(tabId)) return undefined;
+    return [...(this.chatGrants.get(tabId) ?? []), ...loadSettings().permissions].find((p) => covers(p, kind, place));
   }
 
   /** How many actions wait for the user's yes in this chat (the router keeps a "yes" on the task's model). */
@@ -463,7 +580,7 @@ export class SafetyGate {
         `Held (#${item.n}): ${why} Nobody is here (a scheduled or background turn). Do the rest of the task and list this in your report; it stays held until the user says yes in this chat.`,
       );
     return deny(
-      `Held (#${item.n}): ${why} This needs the user's yes. Don't retry it and don't do it another way. If the rest of the task doesn't depend on it, finish the rest first, then ask once at the end about everything held, in plain words with the risk. If everything depends on it, ask now. When they say yes, run this same call again unchanged.`,
+      `Held (#${item.n}): ${why} This needs the user's yes. If the user already gave access for this in one of their messages in this chat ("you have full access to…", "do all of it", "don't ask"), call allow with their exact words, then run this call again; never stretch their words to more than they said. Otherwise don't retry it and don't do it another way. If the rest of the task doesn't depend on it, finish the rest first, then ask once at the end about everything held, in plain words with the risk. If everything depends on it, ask now. When they say yes, run this same call again unchanged.`,
     );
   }
 
@@ -639,9 +756,15 @@ export class SafetyGate {
       // ones, the job asked for earlier in the chat is the yes for the steps it needs. On a computer
       // that isn't theirs, only an outright request for exactly this step is.
       const own = (!verdict.remote || isMyComputer(verdict.remote)) && this.userTurn.get(tabId) !== false;
+      const rule = this.permitted(tabId, askKind(askWhy, risk ? 'desktop' : sending && !verdict.ask ? 'sending' : 'ask'), {
+        remote: verdict.remote,
+        paths: verdict.targets,
+      });
       if (this.grants.get(tabId)?.delete(key)) {
         why = 'The user said yes in the chat.';
         this.spent.set(id, { tabId, key });
+      } else if (rule) {
+        why = `The user's access covers this (their words: “${rule.words}”).`;
       } else if (
         verdict.ask &&
         !sending &&
