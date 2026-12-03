@@ -621,3 +621,28 @@ describe('memory notes by topic (the user, 2026-11-20: "knows everything that is
     expect(next.memories).toBeUndefined();
   });
 });
+
+// 2026-12-02: a 245k chat went Sonnet → Opus → Sonnet, and each switch read the whole chat again (~5–11% each).
+describe('a long chat stays on its model', () => {
+  const opus = { model: 'opus', effort: 'medium' } as const;
+  const ask = async (ctx: object, difficulty: 2 | 4 = 2, ran = true, text = 'Explain how the tides work in detail please') => {
+    const { router } = newRouter(vi.fn(async () => c(difficulty)));
+    if (ran) router.finished('t', true, false);
+    return (await router.route('t', text, [], undefined, ctx)).decision;
+  };
+
+  it('does not step down while the chat is long and warm', async () => {
+    expect(await ask({ last: opus, tokens: 245_000 })).toMatchObject(opus);
+    expect((await ask({ last: opus, tokens: 245_000 })).reason).toMatch(/kept on opus·medium/);
+    expect(await ask({ last: opus, tokens: 245_000 }, 2, true, 'thanks')).toMatchObject(opus);
+  });
+  it('picks as always in a short chat, a cold one, or when stepping up', async () => {
+    expect((await ask({ last: opus, tokens: 20_000 })).model).toBe('sonnet');
+    expect((await ask({ last: opus, tokens: 245_000 }, 2, false)).model).toBe('sonnet');
+    expect((await ask({ last: { model: 'sonnet', effort: 'high' }, tokens: 245_000 }, 4)).model).toBe('opus');
+  });
+  it('never stays at xhigh or max, and an override still wins', async () => {
+    expect(await ask({ last: { model: 'opus', effort: 'max' }, tokens: 245_000 })).toMatchObject(opus);
+    expect((await ask({ last: opus, tokens: 245_000 }, 2, true, '/sonnet explain the tides')).model).toBe('sonnet');
+  });
+});

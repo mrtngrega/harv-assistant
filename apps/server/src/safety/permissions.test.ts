@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askKind, covers, givesAccess, LASTING, plainWords, THIS_COMPUTER } from './permissions.ts';
+import { askKind, covers, deviceLabel, plainWords, THIS_COMPUTER } from './permissions.ts';
 
 describe('askKind: every held reason has a kind a rule can name', () => {
   it.each([
@@ -48,6 +48,21 @@ describe('covers', () => {
     expect(covers(rule(THIS_COMPUTER), 'uninstall', { paths: [] })).toBe(true);
     expect(covers(rule(THIS_COMPUTER), 'uninstall', { remote: 'u@other', paths: [] })).toBe(false);
   });
+  // 2026-12-02: the notebook's rules were saved as "guest-wifi.lan", the name the Wi-Fi gave it that day.
+  it('a rule for this computer holds when the network changes its hostname', () => {
+    const saved = { ...rule('guest-wifi.lan'), label: deviceLabel() };
+    expect(covers(saved, 'kill', { paths: [] })).toBe(true);
+    expect(covers(saved, 'kill', { remote: 'u@other', paths: [] })).toBe(false);
+    expect(covers({ ...rule('guest-wifi.lan'), label: 'some other device' }, 'kill', { paths: [] })).toBe(false);
+  });
+  // 2026-12-03: "do whatever with the app" became all, everywhere: there was no way to say one project.
+  it('a project rule covers only that project’s chats, on the user’s computers', () => {
+    const p = rule('project:photo_app');
+    expect(covers(p, 'kill', { project: 'Photo_App', paths: [] })).toBe(true);
+    expect(covers(p, 'kill', { project: 'harv', paths: [] })).toBe(false);
+    expect(covers(p, 'kill', { paths: [] })).toBe(false);
+    expect(covers(p, 'kill', { project: 'photo_app', remote: 'u@someone-else', paths: [] })).toBe(false);
+  });
   it('a folder covers only steps whose files are all inside it, on this computer', () => {
     const dir = process.platform === 'win32' ? 'C:\\Work' : '/work';
     const inside = process.platform === 'win32' ? 'C:\\Work\\a.txt' : '/work/a.txt';
@@ -60,43 +75,7 @@ describe('covers', () => {
 });
 
 describe('words', () => {
-  it('lasting words, both languages', () => {
-    for (const w of ['always', 'from now on you can', 'vždy to môžeš', 'odteraz máš plný prístup', 'natrvalo'])
-      expect(LASTING.test(w), w).toBe(true);
-    for (const w of ['you have full access', 'do it all', 'máš plný prístup']) expect(LASTING.test(w), w).toBe(false);
-  });
   it('compares without case, quotes or extra spaces', () => {
     expect(plainWords('  “You have  FULL access.” ')).toBe('you have full access');
   });
-});
-
-describe('GIVES_ACCESS: messages that give access get the allow note', () => {
-  it.each([
-    'you have full access to the notebook',
-    "do it, don't ask me",
-    'you can do anything on the PC',
-    'máš plný prístup k notebooku',
-    'nepýtaj sa ma, sprav to',
-    'sprav to bez pýtania',
-    'from here on you have admin rights',
-    'you have approval',
-    'you have my approval for all of it',
-    'you have my permission. Clean up the notebook',
-    'approved, go ahead with everything',
-    'Clean the disk. You have my ok.',
-    'máš môj súhlas',
-    'máš povolenie, uprac to',
-    'schvaľujem všetko',
-    'Do you have access? You have full access now.',
-  ])('gives: %s', (m) => expect(givesAccess(m)).toBe(true));
-  it.each([
-    'close notepad',
-    'can you ask Peter about it?',
-    'is full disk access needed for this?',
-    'what access do you have?',
-    'do you need my approval?',
-    'potrebuješ môj súhlas?',
-    'is that approved?',
-    'what does approval mean here',
-  ])('not: %s', (m) => expect(givesAccess(m)).toBe(false));
 });

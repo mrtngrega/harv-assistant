@@ -59,7 +59,7 @@ export type PermissionKind = keyof typeof PERMISSION_KINDS;
 export interface Permission {
   /** The kinds it lifts, or `all` (everything except the hard stops). */
   kinds: (PermissionKind | 'all')[];
-  /** `everywhere`, a computer's name (lower case: this one's hostname or one of My other computers), or a full folder path. */
+  /** `everywhere`, a computer's name (lower case: this one's hostname or one of My other computers), a full folder path, or `project:<name>` (that project's chats, on every computer). */
   where: string;
   /** The user's own words that made it. */
   words: string;
@@ -72,6 +72,7 @@ export interface Permission {
 /** Where a rule applies, in plain words ("everywhere", "in C:\\Games", "on PC"). */
 export function permissionPlace(p: Pick<Permission, 'where' | 'label'>): string {
   if (p.where === 'everywhere') return 'everywhere';
+  if (p.where.startsWith('project:')) return `in the ${p.where.slice('project:'.length)} project`;
   if (/^([a-z]:[\\/]|[\\/])/i.test(p.where)) return `in ${p.where}`;
   return `on ${p.label || p.where}`;
 }
@@ -139,6 +140,10 @@ export interface HarvSettings {
   statsExpanded: boolean;
   /** The chat history's last state on this device. */
   historyOpen: boolean;
+  /** The history's Projects section is folded, on this device. */
+  projectsFolded: boolean;
+  /** Chats pinned to the top of the history (ids), the newest pin last. */
+  pinnedChats: string[];
   compactRows: CompactRow[];
   /** How often the hardware stats update, in ms. */
   metricsMs: 1000 | 2000 | 3000 | 5000;
@@ -208,6 +213,8 @@ export const DEFAULT_SETTINGS: HarvSettings = {
   allowFable: false,
   statsExpanded: false,
   historyOpen: false,
+  projectsFolded: false,
+  pinnedChats: [],
   compactRows: [...COMPACT_ROWS],
   metricsMs: 1000,
   warnSession: [75, 90],

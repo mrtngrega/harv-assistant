@@ -42,7 +42,8 @@ describe('the cost guide', () => {
   it('logs a meter reading only when it changed or every 30 minutes', () => {
     const s = store();
     s.logMeter([session(10, T0 + 5 * H)], T0);
-    s.logMeter([session(10, T0 + 5 * H)], T0 + 10 * 60_000);
+    // Claude's reset time wobbles by a few ms from reading to reading: still the same window.
+    s.logMeter([session(10, T0 + 5 * H - 37)], T0 + 10 * 60_000);
     s.logMeter([session(11, T0 + 5 * H)], T0 + 11 * 60_000);
     s.logMeter([session(11, T0 + 5 * H)], T0 + 45 * 60_000);
     const rows = (s as unknown as { db: { prepare: (q: string) => { all: () => unknown[] } } }).db.prepare('SELECT * FROM meter_log').all();
@@ -81,5 +82,4 @@ describe('the cost guide', () => {
     expect(g.sessionPerUsd).toBeUndefined();
     expect(g.perReply).toEqual([]);
   });
-
 });

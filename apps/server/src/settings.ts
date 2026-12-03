@@ -106,6 +106,8 @@ export function cleanSettings(raw: Raw, base: HarvSettings = DEFAULT_SETTINGS): 
     allowFable: bool(raw.allowFable, base.allowFable),
     statsExpanded: bool(raw.statsExpanded, base.statsExpanded),
     historyOpen: bool(raw.historyOpen, base.historyOpen),
+    projectsFolded: bool(raw.projectsFolded, base.projectsFolded),
+    pinnedChats: strings(raw.pinnedChats, base.pinnedChats).slice(-100),
     compactRows: rows,
     metricsMs: oneOf(raw.metricsMs, [1000, 2000, 3000, 5000] as const, base.metricsMs),
     warnSession: marks(raw.warnSession, base.warnSession),

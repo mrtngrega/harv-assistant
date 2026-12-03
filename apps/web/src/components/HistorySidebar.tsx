@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { updateSettings, useProjects, useSettings } from '../lib/useHarvSocket.ts';
+import { getSettings, updateSettings, useProjects, useSettings } from '../lib/useHarvSocket.ts';
 import { HISTORY_QUERY_MAX, type HistoryItem, type Project } from '@harv/shared';
 import { chat, useChat, useHistory } from '../lib/chatStore.ts';
 import { Icon } from './tools/explorer/icons.tsx';
@@ -21,7 +21,10 @@ function groupByDay(items: HistoryItem[], now = new Date()): { label: string; it
   return buckets.filter((b) => b.items.length > 0);
 }
 
-function HistoryRow({ item, active }: { item: HistoryItem; active: boolean }) {
+/** The row's buttons (pin, delete) lie over the title's end on hover. */
+const ROW_BUTTON = `size-7 cursor-pointer rounded-md bg-[rgb(16_24_34/0.9)] text-muted hover:bg-white/10`;
+
+function HistoryRow({ item, active, pinned = false }: { item: HistoryItem; active: boolean; pinned?: boolean }) {
   const [confirming, setConfirming] = useState(false);
 
   if (confirming) {
@@ -43,7 +46,7 @@ function HistoryRow({ item, active }: { item: HistoryItem; active: boolean }) {
   }
 
   return (
-    // The title gets the whole row; × lies over its end on hover (pass B, B35).
+    // The title gets the whole row; the buttons lie over its end on hover (pass B, B35).
     <div className={`group relative flex items-center rounded-lg transition-colors hover:bg-white/5 ${active ? 'bg-white/10' : ''}`}>
       <button
         type="button"
@@ -59,16 +62,28 @@ function HistoryRow({ item, active }: { item: HistoryItem; active: boolean }) {
           {item.snippet && <span className="truncate text-[11px] text-faint">{item.snippet}</span>}
         </span>
       </button>
-      <button
-        type="button"
-        onClick={() => setConfirming(true)}
-        aria-label={`Delete ${item.title}`}
-        className={`absolute right-1 size-7 cursor-pointer rounded-md bg-[rgb(16_24_34/0.9)] text-muted opacity-0 group-hover:opacity-100 focus:opacity-100 hover:bg-white/10`}
-      >
-        <Icon name="close" size={12} className="mx-auto block" />
-      </button>
+      <div className="absolute right-1 flex gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+        <button
+          type="button"
+          onClick={() => togglePin(item.id)}
+          aria-label={`${pinned ? 'Unpin' : 'Pin'} ${item.title}`}
+          title={pinned ? 'Unpin' : 'Pin to the top'}
+          className={`${ROW_BUTTON} ${pinned ? 'text-accent' : ''}`}
+        >
+          <Icon name="pin" size={14} className="mx-auto block" />
+        </button>
+        <button type="button" onClick={() => setConfirming(true)} aria-label={`Delete ${item.title}`} className={ROW_BUTTON}>
+          <Icon name="close" size={12} className="mx-auto block" />
+        </button>
+      </div>
     </div>
   );
+}
+
+/** Pins a chat to the top of the history, or takes the pin off. */
+function togglePin(id: string) {
+  const pinned = getSettings().pinnedChats;
+  updateSettings({ pinnedChats: pinned.includes(id) ? pinned.filter((p) => p !== id) : [...pinned, id] });
 }
 
 /**
@@ -100,7 +115,7 @@ function ProjectRow({ project, latest, active }: { project: Project; latest?: Hi
 
 export function HistorySidebar() {
   // Collapsed at first (the user's wish), then remembered per device (pass B, B21), like the stats panel.
-  const { historyOpen } = useSettings();
+  const { historyOpen, projectsFolded, pinnedChats } = useSettings();
   const open = historyOpen;
   const setOpen = (on: boolean) => updateSettings({ historyOpen: on });
   const { items, query } = useHistory();
@@ -134,13 +149,16 @@ export function HistorySidebar() {
   }
 
   // Project chats live under their project's row, not in the dated list.
-  const groups = groupByDay(items.filter((i) => !i.projectId));
+  const pinned = pinnedChats.map((id) => items.find((i) => i.id === id)).filter((i) => i !== undefined);
+  const groups = groupByDay(items.filter((i) => !i.projectId && !pinned.includes(i)));
   const latest = new Map<string, HistoryItem>();
   for (const item of items) if (item.projectId && !latest.has(item.projectId)) latest.set(item.projectId, item);
   const q = query.trim().toLowerCase();
   const shownProjects = projects
     .filter((p) => !q || latest.has(p.id) || p.name.toLowerCase().includes(q))
     .sort((a, b) => (latest.get(b.id)?.updatedAt ?? 0) - (latest.get(a.id)?.updatedAt ?? 0) || a.name.localeCompare(b.name));
+  // A search shows its projects even when the section is folded.
+  const showProjects = !projectsFolded || !!q;
   const activeProject = tabs.find((t) => t.id === activeId)?.projectId;
 
   return (
@@ -170,16 +188,32 @@ export function HistorySidebar() {
         className="min-h-9 rounded-[9px] border border-line bg-black/20 px-2.5 text-xs outline-none placeholder:text-faint focus:border-accent/60"
       />
       <div className="-mx-1 flex flex-col gap-2 overflow-y-auto px-1">
-        {shownProjects.length > 0 && (
+        {pinned.length > 0 && (
           <div className="flex flex-col gap-0.5">
-            <div className="px-2 pt-1 pb-0.5 text-[11px] text-muted">Projects</div>
-            {shownProjects.map((p) => (
-              <ProjectRow key={p.id} project={p} latest={latest.get(p.id)} active={p.id === activeProject} />
+            <div className="px-2 pt-1 pb-0.5 text-[11px] text-muted">Pinned</div>
+            {pinned.map((item) => (
+              <HistoryRow key={item.id} item={item} active={item.id === activeId} pinned />
             ))}
           </div>
         )}
+        {shownProjects.length > 0 && (
+          <div className="flex flex-col gap-0.5">
+            <button
+              type="button"
+              onClick={() => updateSettings({ projectsFolded: !projectsFolded })}
+              aria-expanded={showProjects}
+              className="flex cursor-pointer items-center justify-between rounded-lg px-2 pt-1 pb-0.5 text-[11px] text-muted hover:bg-white/5"
+            >
+              <span>Projects{showProjects ? '' : ` (${shownProjects.length})`}</span>
+              <Icon name="chevron" size={12} className={showProjects ? '' : '-rotate-90'} />
+            </button>
+            {showProjects &&
+              shownProjects.map((p) => <ProjectRow key={p.id} project={p} latest={latest.get(p.id)} active={p.id === activeProject} />)}
+          </div>
+        )}
         {groups.length === 0
-          ? !shownProjects.length && (
+          ? !shownProjects.length &&
+            !pinned.length && (
               <p className="px-2 pt-4 text-xs leading-relaxed text-faint">
                 {query ? 'No chats match.' : 'No chats yet. Saved chats will show up here.'}
               </p>

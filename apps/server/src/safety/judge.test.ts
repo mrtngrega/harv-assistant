@@ -1,13 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { askedOutright, onlyAsking, readReply } from './judge.ts';
-
-// A job given earlier doesn't make a later "is it safe?" a yes: the last message only asks (no Haiku call).
-describe('the job rule still hears a question as a question', () => {
-  it('is false at once when the last message only asks about the step', async () => {
-    expect(await askedOutright('clean up my PC\n---\nis it safe to kill the emulator?', 'adb emu kill', undefined, true)).toBe(false);
-    expect(await askedOutright('', 'adb emu kill', undefined, true)).toBe(false);
-  });
-});
+import { readReply } from './judge.ts';
 
 // The user's rules for a yes to held actions (2026-11-11): any clear agreement counts, the rest of the
 // message is the next instruction; numbers pick items; a clear no drops them; the unclear rest goes to Haiku.
@@ -53,9 +45,12 @@ describe('reading the reply to held actions', () => {
     expect(readReply(reply)).toEqual({ kind: 'no' });
   });
 
-  it.each(['ok?', 'yes?', 'sure?', 'ok so what did you find?'])('a question is unclear: %s', (reply) => {
-    expect(readReply(reply)).toEqual({ kind: 'unclear' });
-  });
+  it.each(['ok?', 'yes?', 'sure?', 'ok so what did you find?'])(
+    'a question is read by Haiku, not refused by its question mark: %s',
+    (reply) => {
+      expect(readReply(reply)).toBeNull();
+    },
+  );
 
   it.each([
     'ok stop',
@@ -82,29 +77,5 @@ describe('reading the reply to held actions', () => {
     'yes, and do it later',
   ])('never a quick yes or no: %s', (reply) => {
     expect(readReply(reply)).toBeNull();
-  });
-});
-
-// The Fable playbook (2026-11-13, P2): asking about an action is not asking for it.
-describe('a question about an action is never the yes for it', () => {
-  it.each([
-    'What would happen if I uninstalled Steam?',
-    'Is it safe to turn the firewall off?',
-    'should I delete the old backups?',
-    'Čo by sa stalo, keby som vypol firewall?',
-    'Je bezpečné zmazať tie logy?',
-    'Mal by som odinštalovať Steam?',
-  ])('only asking: %s', (message) => {
-    expect(onlyAsking(message)).toBe(true);
-  });
-
-  it.each([
-    'can you uninstall Steam?',
-    'Môžeš odinštalovať Steam?',
-    'uninstall Steam',
-    'turn the firewall off, then tell me what would happen to the games',
-    'what would be nice: uninstall Steam.',
-  ])('a request (or left to the model): %s', (message) => {
-    expect(onlyAsking(message)).toBe(false);
   });
 });

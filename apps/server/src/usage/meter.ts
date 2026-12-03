@@ -12,6 +12,12 @@ const IDLE_POLL_MS = 10 * 60 * 1000;
  * stuck (the user's report, 2026-11-27). `/usage` costs no tokens, only a ~1 s Claude Code process.
  */
 const BUSY_POLL_MS = 30 * 1000;
+/** % of the 5-hour session one dollar of notional cost moves (the whole session of 2026-12-02: ~$16 for 100%). */
+const PER_USD = 6;
+/** An estimate never says the session is full: only Claude's own reading pauses Harv. */
+const ESTIMATE_MAX = 99;
+/** How often the dashboard gets a new estimate, at most. */
+const ESTIMATE_EVERY_MS = 2000;
 /** A turn in this window counts as chatting. */
 const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
 /** The quickest a turn's end can trigger another `/usage` (each one starts a Claude Code process for ~1 s). */
@@ -168,6 +174,31 @@ export class UsageMeter {
     private thresholds: () => WarnThresholds = () => DEFAULT_WARN,
   ) {}
 
+  /** What replies have spent that Claude's last reading may not hold yet. */
+  private spent: { at: number; usd: number }[] = [];
+  private estimatedAt = 0;
+
+  /**
+   * A running reply's API call cost this much. Claude's own number only changes about every 90 s however
+   * often it's asked (measured 2026-12-03), and one reply moved it 16 points in between: the meter adds
+   * what was spent since.
+   */
+  spend(usd: number): void {
+    if (!(usd > 0)) return;
+    const now = Date.now();
+    this.spent.push({ at: now, usd });
+    if (now - this.estimatedAt < ESTIMATE_EVERY_MS) return;
+    this.estimatedAt = now;
+    this.publish();
+  }
+
+  /** The session meter with what was spent since Claude's reading; the others as they are. */
+  private live(m: PlanMeter): PlanMeter {
+    if (m.kind !== 'session' || !this.spent.length || m.percent >= ESTIMATE_MAX) return m;
+    const more = this.spent.reduce((sum, s) => sum + s.usd, 0) * PER_USD;
+    return { ...m, percent: Math.min(ESTIMATE_MAX, m.percent + more) };
+  }
+
   start(): void {
     void this.refresh();
     this.schedule();
@@ -204,7 +235,8 @@ export class UsageMeter {
 
   /** The 5-hour session meter (usage/budget.ts warns and stops near its end). */
   sessionMeter(): PlanMeter | undefined {
-    return this.meters.find((m) => m.kind === 'session');
+    const m = this.meters.find((x) => x.kind === 'session');
+    return m && this.live(m);
   }
 
   /** Weekly usage across all models, for the router's plan-aware trimming. */
@@ -214,7 +246,7 @@ export class UsageMeter {
 
   snapshot(): PlanUsage {
     return {
-      meters: this.meters,
+      meters: this.meters.map((m) => this.live(m)),
       fetchedAt: this.fetchedAt,
       extraUsageOn: this.extraUsageOn,
       pausedUntil: this.pausedUntil,
@@ -254,10 +286,16 @@ export class UsageMeter {
 
   refresh(): Promise<void> {
     this.fetching ??= (async () => {
+      const before = this.lastFetch;
       this.lastFetch = Date.now();
       try {
         const parsed = toMeters(await this.fetch());
         if (parsed) {
+          // A new reading holds what was spent before the last look; the same one again (its reset time
+          // is identical to the millisecond) holds nothing new.
+          const was = this.meters.find((m) => m.kind === 'session');
+          const now = parsed.meters.find((m) => m.kind === 'session');
+          if (was?.resetsAt !== now?.resetsAt || was?.percent !== now?.percent) this.spent = this.spent.filter((s) => s.at > before);
           this.meters = parsed.meters;
           this.extraUsageOn = parsed.extraUsageOn;
           this.fetchedAt = Date.now();

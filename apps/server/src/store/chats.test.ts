@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatStore, snippetAround } from './chats.ts';
 
 let store: ChatStore | undefined;
@@ -90,6 +90,17 @@ describe('ChatStore', () => {
     s.ensureChat('term', 'Terminal');
     s.setOpen('term', false);
     expect(s.history().map((h) => h.id)).toEqual(['talk']);
+    // A pinned chat is listed however many newer ones there are, in its own place by date.
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000);
+    for (let i = 0; i < 201; i++) {
+      s.ensureChat(`new${i}`, 'Later');
+      s.addLine(`new${i}`, { kind: 'you', text: 'hi' });
+    }
+    later.mockRestore();
+    expect(s.history().some((h) => h.id === 'talk')).toBe(false);
+    const listed = s.history('', ['talk']);
+    expect(listed).toHaveLength(200);
+    expect(listed.at(-1)!.id).toBe('talk');
     expect(s.history('terminal')).toEqual([]);
   });
 

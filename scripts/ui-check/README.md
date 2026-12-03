@@ -8,6 +8,7 @@ Small scripts for looking at the running dashboard the way a person would, witho
 |---|---|
 | `app-look.mjs [port] [name] [--reload]` | A screenshot and where the tab bar's context label sits; `--reload` screenshots the first two seconds after a reload. |
 | `app-startup.mjs [port]` | The first second after a reload, frame by frame as text: tabs, empty state, dialogs. |
+| `history-pins.mjs [port]` | Pins and unpins a chat in the history and folds the Projects section, then puts both back. Exit 1 on a fail. |
 | `app-tabs.mjs [port] [--reload]` | The tabs right now: order, the active one, lines in each, a start question. |
 | `app-browser-tabs.mjs [port] [pages]` | Sleeping browser tabs in the app: opens pages, lists live/asleep, wakes one, counts the engine's page processes, closes what it opened. |
 | `app-browser-download.mjs [port]` | Downloads in the app's browser: serves a page with a file link on 127.0.0.1, clicks it, prints where the file landed and the Browser view's download notice (deletes the file, closes the page). |

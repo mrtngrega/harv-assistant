@@ -330,6 +330,11 @@ export class ChatStore {
     this.db.prepare('UPDATE chats SET updated_at = MAX(updated_at, ?) WHERE id = ?').run(at, chatId);
   }
 
+  /** The tokens the chat's Claude session holds now (0 for a fresh one). */
+  contextOf(id: string): number {
+    return (this.db.prepare('SELECT context FROM chats WHERE id = ?').get(id) as { context: number | null } | undefined)?.context ?? 0;
+  }
+
   snapshot(id: string): ChatSnapshot | null {
     const row = this.db.prepare('SELECT id, title, context, project_id, session_id FROM chats WHERE id = ?').get(id) as
       { id: string; title: string; context: number | null; project_id: string | null; session_id: string | null } | undefined;
@@ -370,7 +375,8 @@ export class ChatStore {
    * The history sidebar's list: only chats with messages, so a tab used just for its
    * terminal or file explorer (saved when renamed or put in a project) stays out.
    */
-  history(query = ''): HistoryItem[] {
+  /** The chats with messages, newest first; pinned ones are in it however old they are. */
+  history(query = '', pinned: string[] = []): HistoryItem[] {
     // SQLite refuses LIKE patterns over 50 kB; nobody searches with more than a line anyway.
     const q = String(query).trim().slice(0, HISTORY_QUERY_MAX);
     type Row = {
@@ -396,12 +402,14 @@ export class ChatStore {
           .all(likePattern(q), likePattern(q), likePattern(q), likePattern(q)) as Row[])
       : (this.db
           .prepare(
-            `SELECT c.id, c.title, c.updated_at, c.open, c.project_id, c.summary, NULL AS match
-             FROM chats c
-             WHERE EXISTS (SELECT 1 FROM lines l WHERE l.chat_id = c.id)
-             ORDER BY c.updated_at DESC LIMIT 200`,
+            `SELECT * FROM (
+               SELECT c.id, c.title, c.updated_at, c.open, c.project_id, c.summary, NULL AS match
+               FROM chats c
+               WHERE EXISTS (SELECT 1 FROM lines l WHERE l.chat_id = c.id)
+               ORDER BY c.id IN (SELECT value FROM json_each(?)) DESC, c.updated_at DESC LIMIT 200)
+             ORDER BY updated_at DESC`,
           )
-          .all() as Row[]);
+          .all(JSON.stringify(pinned)) as Row[]);
     return rows.map((r) => ({
       id: r.id,
       title: r.title,

@@ -4,7 +4,7 @@ import { skillsFor, type SkillUse } from '../agent/skillMap.ts';
 import type { CostGuide, RouteStore } from '../store/routes.ts';
 import { classify as haikuClassify, type MemoryUse } from './classifier.ts';
 import { asksForWork, instantRules, isAgreement, isFollowUp, parseOverride, saysStillWrong } from './rules.ts';
-import { atLeast, pickFor, stepUp, struggleStep, tag, type Classification, type Pick } from './table.ts';
+import { atLeast, pickFor, stepUp, STRUGGLE_CEILING, struggleStep, tag, type Classification, type Pick } from './table.ts';
 
 type Classify = (
   text: string,
@@ -21,6 +21,8 @@ interface TabState {
   task?: { pick: Pick; why: string; at: number; c?: Classification; base?: { pick: Pick; why: string } };
   /** The last turn ended in an error, so the next follow-up steps up. */
   failed?: boolean;
+  /** When the chat's last reply ended (its cache is warm for an hour). */
+  ranAt?: number;
   /** "Still wrong" messages in a row for the current task, and when the last message came (the three-approaches note). */
   wrong?: { n: number; at: number };
 }
@@ -39,7 +41,21 @@ export interface RouteContext {
   spoken?: boolean;
   /** The chat's current one-line summary, which the classifier keeps up to date (docs/PLAN.md §6c). */
   summary?: string;
+  /** What the chat's last reply ran at, and how many tokens its session holds (see LONG_CHAT). */
+  last?: Pick;
+  tokens?: number;
 }
+
+/**
+ * From this many tokens, AUTO doesn't step down to another model while the chat is warm: the new model
+ * would read the whole chat again at full price. On 2026-12-02 a 245k chat went back and forth between
+ * Opus and Sonnet, and the switches alone took ~25 points of the session. Stepping up still happens.
+ */
+export const LONG_CHAT = 60_000;
+/** Claude keeps a chat cached for an hour after its last reply. */
+const WARM_MS = 55 * 60 * 1000;
+/** Where a long chat stays after a reply above the struggle ceiling (no xhigh or max for small things). */
+const WARM_REST: Pick = { model: 'opus', effort: 'medium' };
 
 /**
  * A spoken message that no instant rule decides. The classifier's ~2 s made Siri give up at 8 s on
@@ -116,12 +132,20 @@ export class Router {
       pick = PROJECT_FLOOR;
       why = `${why}; project work runs at least ${tag(PROJECT_FLOOR)}`;
     }
+    const picked = { pick, why };
+    const warm = this.warmPick(s, pick, ctx);
+    if (warm) {
+      why = `${why}; kept on ${tag(warm)}: this chat is long, another model would read it all again`;
+      pick = warm;
+    }
     if (override.effort) {
       pick = { ...pick, effort: override.effort };
       source = 'override';
       why = `effort you asked for; ${why}`;
     }
-    if (why !== 'small talk') s.task = { pick, why, at: Date.now(), ...(auto.c ? { c: auto.c } : {}) };
+    // The task remembers its own pick, not the one a long chat was kept on.
+    if (picked.why !== 'small talk')
+      s.task = { pick: warm ? picked.pick : pick, why: warm ? picked.why : why, at: Date.now(), ...(auto.c ? { c: auto.c } : {}) };
     // A follow-up reuses the task's classification for the log, but only a fresh one names the chat.
     const fresh = auto.source === 'followup' ? undefined : auto.c;
     return {
@@ -134,6 +158,14 @@ export class Router {
       // The memory notes it touches: their full text joins the turn (agent/memory.ts; once per session).
       ...(fresh?.memories ? { memories: fresh.memories } : {}),
     };
+  }
+
+  /** The last reply's model, when stepping down from it would cost more than staying (LONG_CHAT). */
+  private warmPick(s: TabState, pick: Pick, ctx: RouteContext): Pick | null {
+    const { last, tokens = 0 } = ctx;
+    if (!last || tokens < LONG_CHAT || !s.ranAt || Date.now() - s.ranAt > WARM_MS) return null;
+    if (last.model === pick.model || atLeast(pick, last) === pick || last.model === 'fable') return null;
+    return atLeast(STRUGGLE_CEILING, last) === STRUGGLE_CEILING ? last : WARM_REST;
   }
 
   private async auto(
@@ -263,6 +295,7 @@ export class Router {
   finished(tabId: string, ok: boolean, stopped: boolean, usage?: ChatUsage, troubled = false): void {
     const s = this.state(tabId);
     s.failed = !ok && !stopped;
+    s.ranAt = Date.now();
     if (s.task?.base && ok && !stopped && !troubled) {
       const { pick, why } = s.task.base;
       s.task = {

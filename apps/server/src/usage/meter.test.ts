@@ -34,6 +34,41 @@ function report(session: number, weekly: number, extra = false): SDKUsageReport 
   };
 }
 
+// The user, 2026-12-02: "fix the limit meters to update more accurately" (75% → 91% in one step).
+describe('the session meter between Claude’s readings', () => {
+  const pct = (m: UsageMeter) => m.snapshot().meters.find((x) => x.kind === 'session')!.percent;
+
+  it('adds what replies spent since, and drops it once a new reading holds it', async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      let next = report(50, 10);
+      const { meter } = newMeter(async () => next);
+      await meter.refresh();
+      vi.advanceTimersByTime(5000);
+      meter.spend(1);
+      expect(pct(meter)).toBeCloseTo(56);
+      expect(meter.sessionMeter()!.percent).toBeCloseTo(56);
+      // The same reading again: Claude hasn't counted it yet.
+      vi.advanceTimersByTime(30_000);
+      await meter.refresh();
+      expect(pct(meter)).toBeCloseTo(56);
+      // A new reading holds everything from before the last look, not what came after it.
+      vi.advanceTimersByTime(10_000);
+      meter.spend(0.5);
+      next = report(57, 10);
+      vi.advanceTimersByTime(20_000);
+      await meter.refresh();
+      expect(pct(meter)).toBeCloseTo(60);
+      // An estimate alone never says the session is full, and never pauses Harv.
+      meter.spend(20);
+      expect(pct(meter)).toBe(99);
+      expect(meter.paused).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
 function newMeter(fetch: () => Promise<SDKUsageReport | undefined>) {
   const events = { onChange: vi.fn(), onResume: vi.fn(), onWarning: vi.fn() };
   return { meter: new UsageMeter(events, () => HARV, fetch), events };

@@ -17,6 +17,7 @@ import {
   unknownCommandText,
 } from '@harv/shared';
 import type { Router } from '../router/router.ts';
+import { loadSettings } from '../settings.ts';
 import { isSignOff, parseOverride } from '../router/rules.ts';
 import type { McpStdioServerConfig } from '@anthropic-ai/claude-agent-sdk';
 import type { WorkArea } from '../safety/desktop.ts';
@@ -240,7 +241,7 @@ export class ChatManager {
   }
 
   history(query = '') {
-    return this.store.history(query);
+    return this.store.history(query, loadSettings().pinnedChats);
   }
 
   openChats() {
@@ -392,7 +393,7 @@ export class ChatManager {
   }
 
   private publishHistory() {
-    this.broadcast({ type: 'history', items: this.store.history(), query: '' });
+    this.broadcast({ type: 'history', items: this.history(''), query: '' });
   }
 
   /** Records finished lines, then forwards every event to the dashboards. */
@@ -577,6 +578,7 @@ export class ChatManager {
           this.meter.rateLimit(info);
           if (info.status === 'rejected') this.limited.add(tabId);
         },
+        onSpend: (usd) => this.meter.spend(usd),
         onNoCredits: (model, until) => this.meter.modelNeedsCredits(model, until),
         onStruggle: (why) => void this.stepUp(tabId, why),
         onToolUse: () => this.handOver(tabId),
@@ -1081,6 +1083,8 @@ export class ChatManager {
           recent: this.recentForRouter(tabId),
           spoken,
           summary: this.store.summary(tabId),
+          last: this.lastRun.get(tabId),
+          tokens: this.store.contextOf(tabId),
         });
         ({ decision, text } = routed);
         // The new task fits a skill: Harv loads it first (the user, 2026-11-19: skills used when they're needed).

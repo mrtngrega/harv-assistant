@@ -286,6 +286,20 @@ describe('questions, plans and sending (docs/PLAN.md §6s)', () => {
     expect(await run('r7', reply, { messageId: 'm2', body: 'x' })).toBe('deny');
   });
 
+  // The user, 2026-12-03: what he means counts, not whether he used one of the words on a list.
+  it('a send asked for in other words is read by meaning; a hand-off never is', async () => {
+    const { gate } = setup();
+    const send = async (id: string) =>
+      decision(await gate.preToolUse('m', 'mcp__claude_ai_Gmail__send_message', { to: 'peter@example.com' }, id, signal()))
+        ?.permissionDecision;
+    await gate.setTurn('m', 'let Peter know, outright');
+    expect(await send('m1')).not.toBe('deny');
+    await gate.setTurn('m', '[Handed over] let Peter know, outright', false);
+    expect(await send('m2')).toBe('deny');
+    await gate.setTurn('m', 'let Peter know, outright', true, undefined, true);
+    expect(await send('m3')).toBe('deny');
+  });
+
   it('treats a calendar invite as sending, and an event of his own as a plain write', async () => {
     const { gate } = setup();
     const create = 'mcp__claude_ai_Google_Calendar__create_event';
@@ -1156,8 +1170,7 @@ describe('access the user gives (allow / disallow)', () => {
 
   it('a grant in the chat lasts the whole chat, and only there', async () => {
     const { gate, notices } = setup();
-    expect(await gate.setTurn('tab', 'You have full access to this PC, kill whatever you need.')).toMatch(/^\[Access: .*Call allow now/);
-    expect(await gate.setTurn('x', 'close notepad')).toBe('');
+    await gate.setTurn('tab', 'You have full access to this PC, kill whatever you need.');
     expect(await run(gate, kill, 'a1')).toBe('deny');
     const out = gate.allow('tab', { kinds: ['all'], where: 'this computer', always: false, words: 'you have full access to this PC' });
     expect(out).toMatch(/^Done: for the rest of this chat/);
@@ -1225,12 +1238,37 @@ describe('access the user gives (allow / disallow)', () => {
     );
   });
 
-  it('"from now on" makes a lasting rule for every chat; disallow takes it back', async () => {
+  // 2026-12-02: "save that as a rule" and "allways make that a rule" were refused for not being the word "always".
+  it.each(['sve that as a rule yk', 'allways make that a rule', 'remember you can do anything', 'toto si zapamätaj navždycky'])(
+    'Harv decides what is meant for good, no word list: %s',
+    async (words) => {
+      const { gate } = setup();
+      await gate.setTurn('tab', words);
+      expect(gate.allow('tab', { kinds: ['system'], where: 'laptopfed', always: true, words })).toMatch(/^Done: from now on/);
+    },
+  );
+
+  it('"this project" is the chat’s own project; a chat without one can’t use it', async () => {
+    const { store } = setup();
+    const gate = new SafetyGate(store, {
+      broadcast: () => {},
+      notice: () => {},
+      onChange: () => {},
+      projectName: (tab) => (tab === 'photo' || tab === 'photo2' ? 'photo_app' : undefined),
+    });
+    const words = 'do whatever you need with the app, remember that';
+    for (const tab of ['photo', 'plain']) await gate.setTurn(tab, words);
+    expect(gate.allow('plain', { kinds: ['all'], where: 'this project', always: true, words })).toMatch(/^Not allowed/);
+    expect(gate.allow('plain', { kinds: ['all'], where: 'project:photo_app', always: true, words })).toMatch(/^Not allowed/);
+    expect(gate.allow('photo', { kinds: ['all'], where: 'this project', always: true, words })).toMatch(/photo_app project/);
+    await gate.setTurn('photo2', 'go on');
+    expect(await run(gate, kill, 'p1', 'photo2')).not.toBe('deny');
+    await gate.setTurn('plain', 'go on');
+    expect(await run(gate, kill, 'p2', 'plain')).toBe('deny');
+  });
+
+  it('a lasting rule counts in every chat; disallow takes it back', async () => {
     const { gate, notices } = setup();
-    await gate.setTurn('tab', 'You can stop programs on the notebook without asking.');
-    expect(
-      gate.allow('tab', { kinds: ['system'], where: 'laptopfed', always: true, words: 'stop programs on the notebook without asking' }),
-    ).toMatch(/Not made lasting/);
     await gate.setTurn('tab', 'From now on you have full access to the notebook.');
     expect(
       gate.allow('tab', { kinds: ['all'], where: 'laptopfed', always: true, words: 'from now on you have full access to the notebook' }),

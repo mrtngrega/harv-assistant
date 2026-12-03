@@ -1,7 +1,6 @@
 import { SAY_FIRST_TAG } from './sayFirst.ts';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
-import { hostname } from 'node:os';
 import type { HookJSONOutput, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import {
   PERMISSION_KINDS,
@@ -12,17 +11,7 @@ import {
   type SafetyServerMessage,
 } from '@harv/shared';
 import { updateSettings } from '../settings.ts';
-import {
-  askKind,
-  covers,
-  describePermission,
-  givesAccess,
-  LASTING,
-  plainWords,
-  sameKinds,
-  THIS_COMPUTER,
-  type Place,
-} from './permissions.ts';
+import { askKind, covers, describePermission, deviceLabel, plainWords, sameKinds, THIS_COMPUTER, type Place } from './permissions.ts';
 import type { ActionStore, HeldRow } from '../store/actions.ts';
 import { createBackup, readBackup, restoreBackup, type Backup } from './backup.ts';
 import {
@@ -101,6 +90,8 @@ export interface GateHooks {
   onChange: () => void;
   /** The project folder a chat works in (project mode trusts it), if any. */
   projectOf?: (tabId: string) => string | undefined;
+  /** The chat's project name (a rule for one project holds on every computer, whatever its folder). */
+  projectName?: (tabId: string) => string | undefined;
   /** Every registered project folder: trusted from any chat, not only project chats. */
   projects?: () => string[];
   /** Files and folders on the PC the user attached to a chat: trusted in that chat. */
@@ -233,6 +224,12 @@ function keyOf(tool: string, input: Record<string, unknown>, verdict: Verdict): 
 function describe(tool: string, input: Record<string, unknown>, verdict: Verdict): string {
   const command = SHELL_TOOLS.includes(tool) ? `\nCommand: ${String(input.command ?? '')}` : '';
   return `${verdict.summary}${command}\nWhy it's risky: ${verdict.ask ?? verdict.reason}`;
+}
+
+/** Who a send goes to and what a risky click hits, for the judge (long texts cut: they're data, not the user's words). */
+function outwardDetail(tool: string, input: Record<string, unknown>, risk?: string): string {
+  const fields = SHELL_TOOLS.includes(tool) ? '' : JSON.stringify(input, (_k, v) => (typeof v === 'string' ? v.slice(0, 120) : v));
+  return `${risk ? `\nRisk: ${risk}` : ''}${fields ? `\nDetails: ${fields.slice(0, 600)}` : ''}`;
 }
 
 /** A Yes / No button press counts only for the message it came with (sent right after it). */
@@ -442,11 +439,7 @@ export class SafetyGate {
     if (this.sayFirst && fromUser && text.trim() && !scheduled) this.preface.set(tabId, 'quiet');
     else this.preface.delete(tabId);
     if (!fromUser || !text.trim() || scheduled) return Promise.resolve('');
-    const access =
-      givesAccess(text) && !tabId.startsWith('review-')
-        ? `[Access: this message gives you access. Call allow now with the user's exact words (kinds and place no wider than they said; always: true only if they said it's for good), so nothing it covers is asked again. Then do the task.]\n`
-        : '';
-    return this.answerHeld(tabId, text).then((note) => access + note);
+    return this.answerHeld(tabId, text);
   }
 
   /**
@@ -477,9 +470,9 @@ export class SafetyGate {
 
   /**
    * Harv's `allow` tool: the user gave access in this chat (whole chat), or for good (`always`: a rule in
-   * Settings › Safety). Only the user's own typed words count: `words` must be in one of their messages
-   * here, and `always` needs them to say so ("always", "from now on"). The hard stops are never held, so
-   * no rule reaches them. Returns what to tell Harv.
+   * Settings › Safety). Harv understands what they meant, for good or for this chat, in any words; the gate
+   * checks only that `words` is in a message the user typed here (never a hand-off or outside text). The
+   * hard stops are never held, so no rule reaches them. Returns what to tell Harv.
    */
   allow(tabId: string, req: { kinds: Permission['kinds']; where: string; always: boolean; words: string }): string {
     if (this.userTurn.get(tabId) === false || this.unattended(tabId))
@@ -489,22 +482,25 @@ export class SafetyGate {
     const said = this.said.get(tabId) ?? [];
     if (!said.some((m) => plainWords(m).includes(words)))
       return `Not allowed: "${req.words}" isn't in any message the user typed in this chat. Quote their words exactly, or ask them.`;
-    if (req.always && !LASTING.test(words))
-      return 'Not made lasting: the quoted words don’t say it’s for good ("always", "from now on", "vždy", "odteraz"…). Give it for this chat (always: false), or ask the user whether they mean always.';
     const kinds = [...new Set(req.kinds)];
     if (!kinds.length) return 'Not allowed: name at least one kind of step, or "all".';
     const raw = req.where.trim();
-    const where = /^(everywhere|all|anywhere)$/i.test(raw)
-      ? 'everywhere'
-      : /^(this computer|here|this pc|local)$/i.test(raw)
-        ? THIS_COMPUTER
-        : /^([a-z]:[\\/]|[\\/]|~)/i.test(raw)
-          ? fullPath(raw)
-          : raw.toLowerCase();
-    if (where !== 'everywhere' && where !== THIS_COMPUTER && !/^([a-z]:[\\/]|[\\/])/i.test(where) && !isMyComputer(where))
-      return `Not allowed: "${raw}" isn't this computer or one of the user's own computers (Settings › Safety › My other computers). Use "everywhere", "this computer", a folder, or a name from that list.`;
+    const project = this.hooks.projectName?.(tabId)?.toLowerCase();
+    const thisProject = /^this project$/i.test(raw) || (!!project && raw.toLowerCase().replace(/^project:/, '') === project);
+    if (thisProject && !project) return 'Not allowed: this chat has no project. Name a computer or a folder instead.';
+    const where = thisProject
+      ? `project:${project}`
+      : /^(everywhere|all|anywhere)$/i.test(raw)
+        ? 'everywhere'
+        : /^(this computer|here|this pc|local)$/i.test(raw) || raw.toLowerCase() === deviceLabel().toLowerCase()
+          ? THIS_COMPUTER
+          : /^([a-z]:[\\/]|[\\/]|~)/i.test(raw)
+            ? fullPath(raw)
+            : raw.toLowerCase();
+    if (!thisProject && where !== 'everywhere' && where !== THIS_COMPUTER && !/^([a-z]:[\\/]|[\\/])/i.test(where) && !isMyComputer(where))
+      return `Not allowed: "${raw}" isn't this computer or one of the user's own computers (Settings › Safety › My other computers). Use "this project", "this computer", a folder, "everywhere", or a name from that list.`;
     // A rule for one computer shows its name as the user sees it ("PC"), not the hostname (rules sync to the other computer).
-    const label = where === THIS_COMPUTER ? loadSettings().deviceName.trim() || hostname() : '';
+    const label = where === THIS_COMPUTER ? deviceLabel() : '';
     const rule: Permission = {
       kinds,
       where,
@@ -756,8 +752,10 @@ export class SafetyGate {
       // ones, the job asked for earlier in the chat is the yes for the steps it needs. On a computer
       // that isn't theirs, only an outright request for exactly this step is.
       const own = (!verdict.remote || isMyComputer(verdict.remote)) && this.userTurn.get(tabId) !== false;
+      const outward = sending || desktopAsks;
       const rule = this.permitted(tabId, askKind(askWhy, risk ? 'desktop' : sending && !verdict.ask ? 'sending' : 'ask'), {
         remote: verdict.remote,
+        project: this.hooks.projectName?.(tabId),
         paths: verdict.targets,
       });
       if (this.grants.get(tabId)?.delete(key)) {
@@ -766,18 +764,18 @@ export class SafetyGate {
       } else if (rule) {
         why = `The user's access covers this (their words: “${rule.words}”).`;
       } else if (
-        verdict.ask &&
-        !sending &&
-        !desktopAsks &&
         !this.unattended(tabId) &&
+        // Sending, buying and the like need the user's own message (never a hand-off), read by meaning:
+        // the word lists above only say a quick yes, they never refuse (the user, 2026-12-03).
+        (!outward || this.userTurn.get(tabId) !== false) &&
         (await askedOutright(
-          own ? (this.recentAsks.get(tabId) ?? [turn]).join('\n---\n') : turn,
-          describe(tool, input, verdict),
+          own || outward ? (this.recentAsks.get(tabId) ?? [turn]).join('\n---\n') : turn,
+          describe(tool, input, verdict) + (outward ? outwardDetail(tool, input, risk?.why) : ''),
           this.harvSaid.get(tabId),
-          own,
+          own && !outward,
         ))
       )
-        why = own ? 'The job the user asked for covers this step.' : 'The user asked for it outright.';
+        why = own && !outward ? 'The job the user asked for covers this step.' : 'The user asked for it outright.';
       if (!why) return this.hold(tabId, id, at, tool, input, verdict, key, askWhy);
       this.actions.add({
         id,

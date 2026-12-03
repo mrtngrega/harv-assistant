@@ -9,6 +9,7 @@ import type { Delegate } from './chatTools.ts';
 import { toCommandInfo } from './commands.ts';
 import { describeTool, MEMORY_TOOLS } from './guard.ts';
 import { DESKTOP_SERVER, isDesktopTool } from '../safety/desktop.ts';
+import { callCost, type CallTokens } from '../usage/price.ts';
 import { memoryChanges, memoryNote, memorySnapshot, projectMemories, type MemorySeen } from './memory.ts';
 import { buildOptions, SUBSCRIPTION_KEY_SOURCES, todayText, type ChatContext } from './options.ts';
 import { AsyncQueue } from './queue.ts';
@@ -34,6 +35,8 @@ export interface SessionHooks {
   onResumeFailed: () => void;
   /** Live plan usage from Claude; `rejected` means a limit is hit. */
   onRateLimit: (info: SDKRateLimitInfo) => void;
+  /** One API call's notional cost in dollars, as it happens: the plan meter adds it to Claude's last reading. */
+  onSpend?: (usd: number) => void;
   /**
    * The model needs paid usage credits (`credits_required`: Fable left the Pro plan, 2026-11-17): only that
    * model is out, never a plan-wide pause. `until`: epoch ms Claude gave, if any.
@@ -161,6 +164,8 @@ export class ChatSession {
   private contextIn = 0;
   /** The process's cumulative notional cost at the last result: each turn's own cost is the difference (the SDK's `total_cost_usd` adds up). */
   private costSoFar = 0;
+  /** The model family of the API call being streamed ("opus"). */
+  private callModel = '';
   /** Subagents and shells this chat runs in the background, for the strip above the prompt. */
   private taskTracker = new TaskTracker();
   /** Background Bash commands by tool call (subagents' too), so stopping one can end what it started. */
@@ -380,13 +385,17 @@ export class ChatSession {
 
   /** The context meter, live: each main-thread message's own input (cached parts included), then plus its output. */
   private trackContext(ev: { type: string; message?: unknown; usage?: unknown }) {
-    type Usage = { input_tokens?: number; cache_read_input_tokens?: number; cache_creation_input_tokens?: number; output_tokens?: number };
+    type Usage = CallTokens;
     if (ev.type === 'message_start') {
-      const u = ((ev.message as { usage?: Usage } | undefined)?.usage ?? {}) as Usage;
+      const message = ev.message as { usage?: Usage; model?: string } | undefined;
+      const u = message?.usage ?? {};
+      this.callModel = modelFamily(message?.model ?? this.model);
+      this.hooks.onSpend?.(callCost(this.callModel, { ...u, output_tokens: 0 }));
       this.contextIn = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
       if (this.contextIn > 0) this.emit({ type: 'chat.context', tabId: this.tabId, tokens: this.contextIn });
     } else if (ev.type === 'message_delta' && this.contextIn > 0) {
       const out = (ev.usage as Usage | undefined)?.output_tokens ?? 0;
+      this.hooks.onSpend?.(callCost(this.callModel, { output_tokens: out }));
       this.emit({ type: 'chat.context', tabId: this.tabId, tokens: this.contextIn + out });
     }
   }

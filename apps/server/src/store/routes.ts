@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { ChatUsage, EffortLevel, HarvUsage, PlanMeter, RouteSource } from '@harv/shared';
 
-
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
   CREATE TABLE IF NOT EXISTS routes (
@@ -32,6 +31,11 @@ const METER_LOG_EVERY_MS = 30 * 60 * 1000;
 const METER_LOG_KEEP_MS = 30 * DAY_MS;
 /** The cost guide reads this many days back. */
 const GUIDE_DAYS = 14;
+/**
+ * A window's reset time to the nearest 10 minutes: Claude gives it a few ms different in every reading, so
+ * each one counted as a window of its own and the cost guide had almost nothing to measure (2026-12-03).
+ */
+const resetOf = (at: number | null) => (at === null ? null : Math.round(at / 600_000));
 /** A meter window counts for the rate only with at least this much of Harv's own spend in it (1% steps are coarse). */
 const MIN_WINDOW_USD = 0.5;
 /** And only once there are this many such windows. */
@@ -168,7 +172,7 @@ export class RouteStore {
     for (const m of meters) {
       if (m.kind !== 'session' && m.kind !== 'weekly_all') continue;
       const prev = last.get(m.kind) as { at: number; percent: number; resetsAt: number | null } | undefined;
-      const same = prev && prev.percent === m.percent && prev.resetsAt === (m.resetsAt ?? null);
+      const same = prev && prev.percent === m.percent && resetOf(prev.resetsAt) === resetOf(m.resetsAt ?? null);
       if (same && at - prev.at < METER_LOG_EVERY_MS) continue;
       add.run(at, m.kind, m.percent, m.resetsAt ?? null);
     }
@@ -199,8 +203,8 @@ export class RouteStore {
       }
       return ratios.length >= MIN_WINDOWS ? { perUsd: quantile(ratios, 0.25), windows: ratios.length } : undefined;
     };
-    const session = rate('session', (r) => String(r.resetsAt));
-    const weekly = rate('weekly_all', (r) => `${r.resetsAt}:${Math.floor(r.at / DAY_MS)}`);
+    const session = rate('session', (r) => String(resetOf(r.resetsAt)));
+    const weekly = rate('weekly_all', (r) => `${resetOf(r.resetsAt)}:${Math.floor(r.at / DAY_MS)}`);
     const byModel = new Map<string, number[]>();
     const rows = this.db.prepare('SELECT model, effort, cost_usd AS usd FROM routes WHERE at >= ? AND cost_usd > 0').all(since) as {
       model: string;

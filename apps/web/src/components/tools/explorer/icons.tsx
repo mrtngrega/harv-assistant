@@ -24,6 +24,7 @@ const PATHS = {
   chevron: 'M6 9l6 6 6-6',
   project: 'M4 4h16v16H4zM4 9h16',
   close: 'M6 6l12 12M18 6L6 18',
+  pin: 'M9 4h6l-1 6 4 4H6l4-4zM12 14v6',
   left: 'M15 6l-6 6 6 6',
   right: 'M9 6l6 6-6 6',
   // Drawn rather than the ⚙ character, which some fonts (Linux) render tiny.

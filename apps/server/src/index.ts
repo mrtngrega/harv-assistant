@@ -146,6 +146,7 @@ const gate = new SafetyGate(actions, {
   onChange: () => chats.refreshStatus(),
   // Project chats: the project folder is trusted (docs/PLAN.md §6f).
   projectOf: (tabId) => store.projectOf(tabId)?.path,
+  projectName: (tabId) => store.projectOf(tabId)?.name,
   projects: () => store.projects().map((p) => p.path),
   // Files and folders the user attached in a chat: trusted there (the user's wish, 2026-10-26).
   attachedOf: (tabId) => store.attachedPaths(tabId),

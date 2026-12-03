@@ -70,6 +70,7 @@ Traps already hit while building things on a Windows 11 PC and a Fedora (KDE Pla
 
 - **`sudo` and polkit can't ask for a password over SSH** (`systemd-inhibit`, `sudo`, many `systemctl` system calls). → The session's own tools through the user bus (`kde-inhibit`, `systemctl --user`), or leave it to the user with the exact command.
 - **SELinux denials** look like permission errors with correct file rights. → `ausearch -m avc -ts recent` / `journalctl -t setroubleshoot`.
+- **A background job started with `&` or `nohup` inside a Bash tool call dies when that call ends** (a log recorder or loop was gone seconds later). → use the Bash tool's `run_in_background`; in a loop that talks to a device, name it (`adb -s <serial>`): with an emulator also running, a bare `adb` fails with "more than one device" and the loop silently stops.
 - **SSH commands that start a long-running program hang** the SSH call. → `nohup … >log 2>&1 </dev/null &`.
 - **Non-login SSH shells miss PATH entries** from `~/.bashrc` (user-installed Node, CLIs). → Export PATH in the command.
 - **A Wi-Fi password kept in KWallet** (user-only connection) means no network until the user logs in: anything at boot can't reach the internet.
