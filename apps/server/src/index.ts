@@ -4,7 +4,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
-import { SERVER_PORT, terminalId, terminalTabOf, type ServerMessage } from '@harv/shared';
+import { SERVER_PORT, isIncognito, terminalId, terminalTabOf, type ServerMessage } from '@harv/shared';
 import { loadCatalog } from './agent/catalog.ts';
 import { findTab, type OpenTab } from './agent/chatTools.ts';
 import { ChatManager } from './agent/manager.ts';
@@ -17,6 +17,8 @@ import { SafetyGate } from './safety/gate.ts';
 import { Router } from './router/router.ts';
 import { ActionStore } from './store/actions.ts';
 import { ChatStore } from './store/chats.ts';
+import { withIncognito } from './store/incognito.ts';
+import { deleteIncognitoAttachments } from './agent/attachments.ts';
 import { RouteStore } from './store/routes.ts';
 import { UsageMeter } from './usage/meter.ts';
 import { loadSettings, onSettingsBroken, onSettingsChange, workDir } from './settings.ts';
@@ -119,8 +121,11 @@ onSettingsBroken((problem) => {
     },
   });
 });
-const store = new ChatStore(join(HARV_HOME, 'harv.db'));
+const store = withIncognito(new ChatStore(join(HARV_HOME, 'harv.db')));
 const actions = new ActionStore(join(HARV_HOME, 'harv.db'));
+// Incognito chats end with Harv: what a crash left of one goes now.
+actions.forgetIncognito();
+deleteIncognitoAttachments();
 actions.markInterrupted();
 
 // Backups for Undo don't pile up: older than Settings › Safety's days, or over its size cap, they go (oldest first).
@@ -208,6 +213,7 @@ const chats = new ChatManager(
     broadcast(msg);
     // Memory care: a chat quiet for a while gets its new turns read for notes Harv didn't save.
     // (Made further down: a turn that runs during startup, like a missed scheduled task, finds it not there yet.)
+    if ('tabId' in msg && isIncognito(msg.tabId)) return;
     if (msg.type === 'chat.started') care.ref?.turnStarted(msg.tabId);
     if (msg.type === 'chat.done') care.ref?.turnEnded(msg.tabId);
   },
@@ -295,7 +301,13 @@ chats.browser = new HarvBrowser(
 const openTabs = (): OpenTab[] => {
   const ui = loadUi();
   const tab = (id: string, title: string) => ({ id, title, terminal: ui.views[id] === 'terminal' });
-  return [...store.openChats().map((c) => tab(c.id, c.title)), ...ui.blanks.map((id) => tab(id, 'New chat'))];
+  return [
+    ...store
+      .openChats()
+      .filter((c) => !isIncognito(c.id))
+      .map((c) => tab(c.id, c.title)),
+    ...ui.blanks.map((id) => tab(id, 'New chat')),
+  ];
 };
 /** The chat whose terminal a call means: this one, or the one `chat` names (an error text if unclear). */
 const terminalTab = (tabId: string, chat?: string): { id: string; note: string } | string => {

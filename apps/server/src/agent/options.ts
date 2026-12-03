@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { selfContext } from './harvSelf.ts';
 import type { HookCallbackMatcher, HookEvent, McpStdioServerConfig, Options } from '@anthropic-ai/claude-agent-sdk';
-import { HARV_VERSION, type EffortLevel, type Project } from '@harv/shared';
+import { HARV_VERSION, isIncognito, type EffortLevel, type Project } from '@harv/shared';
 import { IS_WINDOWS, OS_NAME } from '../platform.ts';
 import { DESKTOP_SERVER, type WorkArea } from '../safety/desktop.ts';
 import type { SafetyGate } from '../safety/gate.ts';
@@ -224,6 +224,10 @@ function documentsNote(): string[] {
   ];
 }
 
+/** In place of the memory and the other chats in an incognito chat. */
+const INCOGNITO_NOTE = `## Incognito chat
+The user opened this chat in incognito: it isn't saved anywhere, and closing it erases it. You have no memory notes and no other chats here, and you save nothing about it: no memory, lessons, skills or notes, and no files unless the user asks for one. Don't read ~/.harv/memory, harv.db or earlier sessions. If the user asks you to remember something, say this chat is incognito and a normal chat can. Everything else works as always, safety too.`;
+
 /** Built fresh for each new session, so persona edits and new memories apply to the next chat. */
 function systemPrompt(chat?: ChatContext): string {
   const persona = readText(PERSONA_PATH, 'You are Harv, a personal assistant.');
@@ -251,9 +255,7 @@ function systemPrompt(chat?: ChatContext): string {
     ].join('\n'),
     ...(chat ? [skillMapText(skillsFor(false))] : []),
     selfContext(),
-    '## Your memory',
-    memoryContext(),
-    ...(chat ? [otherChats(chat)] : []),
+    ...(chat && isIncognito(chat.tabId) ? [INCOGNITO_NOTE] : ['## Your memory', memoryContext(), ...(chat ? [otherChats(chat)] : [])]),
   ].join('\n\n');
 }
 
@@ -392,7 +394,8 @@ export function buildOptions(
       : {},
     permissionMode: planning ? 'plan' : 'default',
     // Checkpoints of the files Claude edits, so a rewind can put them back.
-    ...(chat ? { enableFileCheckpointing: true } : {}),
+    // An incognito chat leaves no transcript and no file copies in ~/.claude.
+    ...(chat ? (isIncognito(chat.tabId) ? { persistSession: false } : { enableFileCheckpointing: true }) : {}),
     canUseTool: async (name, input, { toolUseID }) =>
       chat ? chat.gate.canUseTool(name, input, toolUseID, chat.tabId) : { behavior: 'deny', message: 'No tools here.' },
     hooks: gateHooks(chat),

@@ -1,5 +1,6 @@
+import { isIncognito } from '@harv/shared';
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, extname, join } from 'node:path';
 import type { SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { isReference, type Attachment } from '@harv/shared';
@@ -67,6 +68,12 @@ export function saveAttachment(tabId: string, name: string, data: Buffer): Attac
   mkdirSync(join(path, '..'), { recursive: true });
   writeFileSync(path, data);
   return file;
+}
+
+/** Uploads of incognito chats a crash left behind. */
+export function deleteIncognitoAttachments(): void {
+  if (!existsSync(ATTACHMENTS_DIR)) return;
+  for (const tabId of readdirSync(ATTACHMENTS_DIR)) if (isIncognito(tabId)) deleteAttachments(tabId);
 }
 
 export function deleteAttachments(tabId: string): void {

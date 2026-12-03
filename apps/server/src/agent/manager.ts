@@ -1,5 +1,6 @@
 import { fileURLToPath } from 'node:url';
 import { randomUUID, type UUID } from 'node:crypto';
+import { incognitoId, isIncognito } from '@harv/shared';
 import {
   type Attachment,
   type Catalog,
@@ -552,7 +553,8 @@ export class ChatManager {
       this.emit,
       {
         onStateChange: () => this.onStatus(this.status),
-        onSessionId: (id) => this.store.setSession(tabId, id),
+        // An incognito chat has no transcript to resume from.
+        onSessionId: (id) => void (isIncognito(tabId) || this.store.setSession(tabId, id)),
         onChainEnd: (uuid) => this.store.setChainEnd(tabId, uuid),
         onAutoTurn: () => {
           // Shown and logged as a turn of its own, at the model and effort the session runs.
@@ -587,6 +589,7 @@ export class ChatManager {
           this.unhand(tabId);
           // The next message starts a new session (resuming this conversation) instead of vanishing into a dead one.
           if (this.sessions.get(tabId) === session) this.sessions.delete(tabId);
+          if (isIncognito(tabId)) this.store.markStale(tabId);
         },
         onResumeFailed: () => {
           // The old Claude transcript is gone; the next message starts a fresh session.
@@ -714,7 +717,7 @@ export class ChatManager {
    */
   private async moveToNewChat(fromTab: string, message: string, choice: ModelChoice, effort: EffortLevel, spoken: boolean) {
     const task = newChatTask(message) ?? '';
-    const to = randomUUID();
+    const to = isIncognito(fromTab) ? incognitoId(randomUUID()) : randomUUID();
     this.store.ensureChat(to, titleFrom(task || 'New chat'));
     this.store.setOpen(to, true);
     this.addLine(fromTab, { kind: 'notice', text: task ? `Started a new chat for “${titleFrom(task)}”.` : 'Opened a new chat.' });
@@ -729,7 +732,7 @@ export class ChatManager {
 
   /** The spoken and sign-off notes, for the turn about to start with this message. */
   private setNote(tabId: string, spoken = false, bye = false): void {
-    const note = (spoken ? spokenNote() : '') + (bye ? BYE_NOTE : '');
+    const note = (spoken ? spokenNote() : '') + (bye && !isIncognito(tabId) ? BYE_NOTE : '');
     if (note) this.notes.set(tabId, note);
   }
 
@@ -866,6 +869,8 @@ export class ChatManager {
    * starts a new Claude session with that summary instead of the whole conversation.
    */
   private async fresh(tabId: string) {
+    if (isIncognito(tabId))
+      return this.refuse(tabId, 'An incognito chat saves nothing, so there is no /fresh here. /clear starts it over.');
     if (!this.store.getSession(tabId)) return this.refuse(tabId, 'This chat has no session yet, so it’s already fresh.');
     this.freshening.set(tabId, []);
     const decision = this.manualTurn(tabId, 'command', '/fresh: saving memory and a handoff summary');
@@ -1395,6 +1400,8 @@ export class ChatManager {
 
   /** Closing a tab keeps the chat in history; its Claude session can be resumed later. */
   close(tabId: string): void {
+    // Closing an incognito chat erases it.
+    if (isIncognito(tabId)) return this.delete(tabId);
     this.teardown(tabId, false);
     if (this.store.exists(tabId)) {
       // A chat without messages (a renamed tool tab, an untouched project chat) isn't worth keeping.
@@ -1491,7 +1498,8 @@ export class ChatManager {
 
   private dropSession(tabId: string) {
     this.sessions.get(tabId)?.close();
-    this.sessions.delete(tabId);
+    // Nothing to resume in an incognito chat: the next session gets the chat so far.
+    if (this.sessions.delete(tabId) && isIncognito(tabId)) this.store.markStale(tabId);
     this.unhand(tabId);
   }
 
@@ -1516,6 +1524,7 @@ export class ChatManager {
    * conversation so far as context. Returns an error message, if any.
    */
   setProject(tabId: string, projectId: string | null): string | undefined {
+    if (projectId && isIncognito(tabId)) return 'An incognito chat can’t work on a project: open a normal chat for it.';
     const project = this.store.project(projectId);
     if (projectId && !project) return 'There is no such project.';
     this.store.ensureChat(tabId, 'New chat');

@@ -5,6 +5,7 @@ export type Command =
   | { kind: 'model'; model?: string; effort?: EffortLevel }
   | { kind: 'attach' }
   | { kind: 'new' }
+  | { kind: 'incognito' }
   | { kind: 'help' }
   /** Plan mode: `on` undefined toggles it. */
   | { kind: 'plan'; on?: boolean }
@@ -18,6 +19,7 @@ export const HELP = [
   '/plan · Harv only reads and plans, then shows you the plan',
   '/rewind · back to before your last message (⟲ on a message goes further)',
   '/model auto|opus|sonnet|haiku|fable [effort] · switch the model',
+  '/incognito · a chat that isn’t saved, and that Harv doesn’t remember',
   '/new · a new chat   /attach · add files   /clear · Harv forgets this chat',
   'Start a message with /opus, /sonnet or /max to run just that one message that way.',
   'Type / for all of Claude Code’s commands and your skills. While Harv answers, what you send waits for his next step.',
@@ -34,6 +36,8 @@ export function parseCommand(text: string): Command | { kind: 'error'; message: 
       return args.length ? null : { kind: 'attach' };
     case '/new':
       return args.length ? null : { kind: 'new' };
+    case '/incognito':
+      return args.length ? null : { kind: 'incognito' };
     case '/plan': {
       const a = args[0]?.toLowerCase();
       if (args.length > 1 || (a && a !== 'on' && a !== 'off')) return null;

@@ -1,3 +1,4 @@
+import { isIncognito } from '@harv/shared';
 import { DatabaseSync } from 'node:sqlite';
 import type { ActionEntry, ActionStatus, Permission, Tier } from '@harv/shared';
 
@@ -151,7 +152,22 @@ export class ActionStore {
   forgetChat(chatId: string): void {
     this.db.prepare('DELETE FROM held WHERE chat_id = ?').run(chatId);
     this.db.prepare('DELETE FROM chat_grants WHERE chat_id = ?').run(chatId);
+    // An incognito chat: what Harv only read or looked up goes altogether (a search holds the user's words);
+    // what changed the computer keeps its line in the log. The old text is overwritten, not just unlinked.
+    const incognito = isIncognito(chatId);
+    if (incognito) {
+      this.db.exec('PRAGMA secure_delete = ON');
+      this.db.prepare("DELETE FROM actions WHERE chat_id = ? AND tier = 'green'").run(chatId);
+    }
     this.db.prepare("UPDATE actions SET input = '{}', result = NULL WHERE chat_id = ?").run(chatId);
+    if (incognito) this.db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+  }
+
+  /** The same for every incognito chat (none lives past Harv's end). */
+  forgetIncognito(): void {
+    const ids = this.db.prepare("SELECT DISTINCT chat_id FROM actions WHERE chat_id LIKE 'incognito-%'").all() as { chat_id: string }[];
+    for (const { chat_id } of ids) this.forgetChat(chat_id);
+    for (const table of ['held', 'chat_grants']) this.db.prepare(`DELETE FROM ${table} WHERE chat_id LIKE 'incognito-%'`).run();
   }
 
   /** Everything still held, per chat (read once at start). */

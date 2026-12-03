@@ -15,6 +15,7 @@ export type HarvPlatform = 'windows' | 'linux' | 'mac';
 export type * from './metrics.ts';
 export * from './chat.ts';
 export * from './commands.ts';
+export * from './incognito.ts';
 export * from './newChat.ts';
 export type * from './safety.ts';
 export type * from './usage.ts';

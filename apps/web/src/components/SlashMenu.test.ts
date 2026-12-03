@@ -9,14 +9,14 @@ const cc = [
 
 describe('slash menu', () => {
   it('lists commands while a /name is typed, name matches first', () => {
-    expect(matchCommands('/co', cc).map((c) => c.name)).toEqual(['compact', 'context', 'code-review']);
+    expect(matchCommands('/co', cc).map((c) => c.name)).toEqual(['compact', 'context', 'code-review', 'incognito']);
     expect(matchCommands('/view', cc).map((c) => c.name)).toEqual(['code-review']);
     expect(
       matchCommands('/', cc)
         .map((c) => c.name)
         .slice(0, 6),
       // Harv's own first, in the pinned order (pass B, B10), then the rest.
-    ).toEqual(['plan', 'rewind', 'model', 'new', 'attach', 'help']);
+    ).toEqual(['plan', 'rewind', 'model', 'new', 'attach', 'incognito']);
   });
 
   it('closes once arguments start, and for normal text or paths', () => {

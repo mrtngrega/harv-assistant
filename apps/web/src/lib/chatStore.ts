@@ -16,7 +16,7 @@ import type {
   UiState,
 } from '@harv/shared';
 import { isTauri } from '@tauri-apps/api/core';
-import { newChatTask, terminalId } from '@harv/shared';
+import { incognitoId, isIncognito, newChatTask, terminalId } from '@harv/shared';
 import { createStore } from './createStore.ts';
 import { addAttachment, dropDrafts, replaceDrafts, setDraftText } from './drafts.ts';
 import { onServerMessage, sendMessage } from './socket.ts';
@@ -106,7 +106,13 @@ export const titleFrom = (text: string) => {
   const t = text.replace(/^\/(report|btw)\s+/i, '');
   return t.length > 40 ? `${t.slice(0, 39)}…` : t;
 };
-const blankTab = (): Tab => ({ id: newId(), title: 'New chat', lines: [], busy: false, currentId: null });
+const blankTab = (incognito = false): Tab => ({
+  id: incognito ? incognitoId(newId()) : newId(),
+  title: 'New chat',
+  lines: [],
+  busy: false,
+  currentId: null,
+});
 
 /**
  * A tab's shown name: an empty chat with a tool open is named after it, "Files", "Browser" or "Terminal"
@@ -263,8 +269,8 @@ export function syncLayout(ui: SharedUi, windows?: Pick<UiState, 'tools' | 'view
     if (windows) s = { ...s, tools: windows.tools, views: windows.views };
     // A blank tab that left the blanks but not the order got its first message in another window: a saved chat now.
     let tabs = s.tabs
-      .filter((t) => t.stored || t.busy || ui.order.includes(t.id))
-      .map((t) => (t.stored || ui.blanks.includes(t.id) ? t : { ...t, stored: true }));
+      .filter((t) => t.stored || t.busy || ui.order.includes(t.id) || isIncognito(t.id))
+      .map((t) => (t.stored || ui.blanks.includes(t.id) || isIncognito(t.id) ? t : { ...t, stored: true }));
     for (const id of ui.blanks) if (!tabs.some((t) => t.id === id)) tabs.push({ ...blankTab(), id });
     // Saved chats this window hasn't got (made while it was away or asleep): the server sends them.
     for (const id of ui.order)
@@ -633,8 +639,8 @@ export const chat = {
   },
 
   /** Opens a new chat (optionally straight into one of its tools) and returns its id. */
-  newTab(view: ChatView = 'chat'): string {
-    const tab = blankTab();
+  newTab(view: ChatView = 'chat', incognito = false): string {
+    const tab = blankTab(incognito);
     store.set((s) => ({
       ...s,
       tabs: [...s.tabs, tab],

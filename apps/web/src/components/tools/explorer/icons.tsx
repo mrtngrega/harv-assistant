@@ -24,6 +24,9 @@ const PATHS = {
   chevron: 'M6 9l6 6 6-6',
   project: 'M4 4h16v16H4zM4 9h16',
   close: 'M6 6l12 12M18 6L6 18',
+  // A hat over glasses, like a browser's incognito.
+  incognito:
+    'M3 11h18M6 11l2-6h8l2 6M9.5 16.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19.5 16.5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM9.5 16h5',
   pin: 'M9 4h6l-1 6 4 4H6l4-4zM12 14v6',
   left: 'M15 6l-6 6 6 6',
   right: 'M9 6l6 6-6 6',

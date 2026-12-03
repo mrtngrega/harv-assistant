@@ -1,3 +1,4 @@
+import { isIncognito } from '@harv/shared';
 import { existsSync, writeFileSync } from 'node:fs';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { PERMISSION_KINDS, type EffortLevel, type HistoryItem, type Permission, type Project, type StoredLine } from '@harv/shared';
@@ -231,6 +232,15 @@ function accessTools(access: AccessTools) {
   ];
 }
 
+/** Tools that save something or reach other chats: an incognito chat has none of them. */
+const NOT_INCOGNITO = new Set([
+  ...memoryTools.map((t) => t.name),
+  ...['harv_db', 'list_chats', 'read_chat', 'hand_off', 'report_note', 'start_project', 'open_project', 'remove_project'],
+  ...['schedule_task', 'cancel_scheduled'],
+]);
+const forChat = <T extends { name: string }>(tabId: string, tools: T[]): T[] =>
+  isIncognito(tabId) ? tools.filter((t) => !NOT_INCOGNITO.has(t.name)) : tools;
+
 /** Harv's own MCP server for one chat tab: memory tools, the other chats, handing work to them, projects, scheduled tasks, the terminal and pictures. */
 export function harvServer(
   store: ChatStore,
@@ -247,7 +257,7 @@ export function harvServer(
   return createSdkMcpServer({
     name: 'harv',
     version: '1.0.0',
-    tools: [
+    tools: forChat(tabId, [
       ...memoryTools,
       ...(access ? accessTools(access) : []),
       ...(models
@@ -543,7 +553,7 @@ export function harvServer(
           }
         },
       ),
-    ],
+    ]),
   });
 }
 

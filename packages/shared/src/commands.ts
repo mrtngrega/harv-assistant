@@ -6,7 +6,7 @@
  */
 
 /** Harv's and the dashboard's own commands: always known, even before the catalog loads. */
-export const OWN_COMMANDS = ['btw', 'fresh', 'report', 'clear', 'plan', 'rewind', 'model', 'attach', 'new', 'help'];
+export const OWN_COMMANDS = ['btw', 'fresh', 'report', 'clear', 'plan', 'rewind', 'model', 'attach', 'new', 'incognito', 'help'];
 /** One-message model and effort words (`/opus fix it`, `/max …`): never a typo. */
 const OVERRIDE_WORDS = ['auto', 'opus', 'sonnet', 'haiku', 'fable', 'low', 'med', 'medium', 'high', 'xhigh', 'max', 'effort'];
 

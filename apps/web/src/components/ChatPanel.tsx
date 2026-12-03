@@ -11,7 +11,7 @@ import {
   type RefObject,
   type WheelEvent,
 } from 'react';
-import { unknownCommand, unknownCommandText, type PathSuggestion } from '@harv/shared';
+import { isIncognito, unknownCommand, unknownCommandText, type PathSuggestion } from '@harv/shared';
 import { formatSize, uploadAttachment } from '../lib/attachments.ts';
 import { HELP, parseCommand } from '../lib/commands.ts';
 import { useCatalog, useSettings } from '../lib/useHarvSocket.ts';
@@ -409,6 +409,7 @@ export function ChatPanel() {
       setDraft('');
       if (command.kind === 'attach') openAttach();
       else if (command.kind === 'new') chat.newTab();
+      else if (command.kind === 'incognito') chat.newTab('chat', true);
       else if (command.kind === 'help') chat.localNotice(HELP);
       else if (command.kind === 'plan') chat.setPlanning(chat.ensureTab(), command.on ?? !active?.planning);
       else if (command.kind === 'rewind') chat.rewindLast(chat.ensureTab());
@@ -599,6 +600,10 @@ export function ChatPanel() {
                       <span aria-hidden="true" className="flex flex-none text-accent">
                         {TOOL_ICONS[shownView(views[t.id])]}
                       </span>
+                    ) : isIncognito(t.id) ? (
+                      <span title="Incognito: not saved, not remembered" className="flex flex-none text-accent">
+                        <Icon name="incognito" size={14} />
+                      </span>
                     ) : (
                       t.projectId && (
                         <span aria-hidden="true" title="Project chat" className="flex-none text-accent">
@@ -653,6 +658,15 @@ export function ChatPanel() {
           className="grid size-9 flex-none cursor-pointer place-items-center hover:text-accent"
         >
           <Icon name="plus" size={14} />
+        </button>
+        <button
+          type="button"
+          aria-label="New incognito chat"
+          title="New incognito chat: not saved, not remembered"
+          onClick={() => chat.newTab('chat', true)}
+          className="grid size-9 flex-none cursor-pointer place-items-center text-muted hover:text-accent"
+        >
+          <Icon name="incognito" size={16} />
         </button>
         <div className="flex-1" />
         {active && <ViewSwitch tabId={active.id} />}
@@ -713,7 +727,11 @@ export function ChatPanel() {
             >
               {!hydrated ? null : !active || active.lines.length === 0 ? (
                 <p className="m-auto text-center text-muted">
-                  {active ? 'New chat. Ask Harv anything.' : 'No chat open. Press + to start one.'}
+                  {active && isIncognito(active.id)
+                    ? 'Incognito chat. It isn’t saved, Harv doesn’t remember it, and closing it erases it.'
+                    : active
+                      ? 'New chat. Ask Harv anything.'
+                      : 'No chat open. Press + to start one.'}
                   {/* The keys, where a new user looks (pass B, B15); the phone has no keyboard shortcuts. */}
                   {active && (
                     <span className="mt-3 block text-[11px] leading-6 text-faint">

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { EMPTY_UI, type Attachment, type ChatView, type ToolKind, type UiState } from '@harv/shared';
+import { EMPTY_UI, isIncognito, type Attachment, type ChatView, type ToolKind, type UiState } from '@harv/shared';
 import { HARV_HOME } from './paths.ts';
 
 const uiPath = () => join(HARV_HOME, 'ui.json');
@@ -10,7 +10,8 @@ const MAX_BYTES = 512 * 1024;
 const KINDS: readonly string[] = ['terminal', 'files', 'browser'] satisfies ToolKind[];
 const VIEWS: readonly string[] = ['chat', 'terminal', 'files', 'browser'] satisfies ChatView[];
 
-const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}$/.test(v);
+// An incognito chat's tab, draft and files are never written down.
+const isId = (v: unknown): v is string => typeof v === 'string' && /^[\w-]{1,64}$/.test(v) && !isIncognito(v);
 const record = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 

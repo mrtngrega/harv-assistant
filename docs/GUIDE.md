@@ -61,6 +61,7 @@ Type `/` for the menu. Harv's own:
 | `/plan [on\|off]` | Plan mode: Harv only reads and plans, then shows a plan to approve |
 | `/rewind` | Back to before your last message: files and chat |
 | `/model auto\|opus\|sonnet\|haiku [effort]` | Switch model and effort |
+| `/incognito` (or the hat next to +) | A chat that isn’t saved, with no memory; closing it erases it |
 | `/new`, `/attach`, `/clear`, `/help` | New tab, attach files, empty this tab, list commands |
 
 Claude Code's own commands and your skills work too (billed or terminal-only ones are refused).

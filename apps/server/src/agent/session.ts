@@ -1,3 +1,4 @@
+import { isIncognito } from '@harv/shared';
 import { randomUUID, type UUID } from 'node:crypto';
 import { query, type Query, type SDKMessage, type SDKRateLimitInfo, type SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import type { ChatServerMessage, EffortLevel, SlashCommandInfo } from '@harv/shared';
@@ -261,6 +262,7 @@ export class ChatSession {
    * text of the notes the router picked, or a hint for those a key word touched, in front of the message (agent/memory.ts, once each).
    */
   private withMemoryNote(content: string | ContentBlockParam[], cue?: MemoryCue): string | ContentBlockParam[] {
+    if (isIncognito(this.tabId)) return content;
     const now = memorySnapshot();
     const changes = memoryChanges(this.memory, now);
     // A changed note's new text is in the change note: it counts as shown.

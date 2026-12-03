@@ -1,3 +1,4 @@
+import { isIncognito } from '@harv/shared';
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
@@ -270,7 +271,7 @@ export class TerminalManager {
   }
 
   private save(id: string, term: Terminal): void {
-    if (!term.dirty) return;
+    if (!term.dirty || isIncognito(id)) return;
     term.dirty = false;
     const lines = this.lines(term);
     // A restored shell nobody typed in keeps the old save as it was (no extra divider each restart).
