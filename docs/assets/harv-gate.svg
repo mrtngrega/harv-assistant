@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="356" viewBox="0 0 960 356" role="img" aria-labelledby="gate-title gate-desc" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <title id="gate-title">Harv's safety gate: never, ask, run</title>
+  <desc id="gate-desc">Three things never happen: per-token billing, reading login secrets, wiping the system. System changes, security switches and sending nobody asked for wait for the user's yes. Everything the request needs runs, backed up, logged and with Undo.</desc>
+  <defs>
+    <linearGradient id="gt-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#18232e"/><stop offset="1" stop-color="#0d141b"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="356" rx="16" fill="url(#gt-bg)"/>
+  <rect x="0.5" y="0.5" width="959" height="355" rx="16" fill="none" stroke="rgba(232,237,242,0.12)"/>
+  <text x="24" y="40" fill="#8A99A8" font-size="11" letter-spacing="3">THE SAFETY GATE · BUILT ON HOOKS, NOT PROMPTS</text>
+
+  <!-- NEVER -->
+  <g transform="translate(24 64)">
+    <rect width="272" height="268" rx="10" fill="rgba(232,154,154,0.06)" stroke="rgba(232,154,154,0.45)"/>
+    <circle cx="30" cy="34" r="13" fill="none" stroke="#E89A9A" stroke-width="1.5"/>
+    <path d="M25 29 L35 39 M35 29 L25 39" stroke="#E89A9A" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="54" y="39" fill="#E89A9A" font-size="15" font-weight="600" letter-spacing="2">NEVER</text>
+    <g font-size="12">
+      <text x="20" y="84" fill="#E8EDF2" font-weight="600">Per-token billing</text>
+      <text x="20" y="102" fill="#8A99A8" font-size="11">no API key, no credits</text>
+      <text x="20" y="136" fill="#E8EDF2" font-weight="600">Your login secrets</text>
+      <text x="20" y="154" fill="#8A99A8" font-size="11">passwords, SSH keys, .env</text>
+      <text x="20" y="188" fill="#E8EDF2" font-weight="600">Wiping the system</text>
+      <text x="20" y="206" fill="#8A99A8" font-size="11">system disk, home folder</text>
+    </g>
+    <line x1="20" y1="228" x2="252" y2="228" stroke="rgba(232,154,154,0.25)"/>
+    <text x="20" y="250" fill="#E89A9A" font-size="11">whoever asks, however worded</text>
+  </g>
+
+  <!-- ASK -->
+  <g transform="translate(312 64)">
+    <rect width="320" height="268" rx="10" fill="rgba(242,184,128,0.06)" stroke="rgba(242,184,128,0.45)"/>
+    <circle cx="30" cy="34" r="13" fill="none" stroke="#F2B880" stroke-width="1.5"/>
+    <text x="30" y="39" fill="#F2B880" font-size="15" font-weight="600" text-anchor="middle">?</text>
+    <text x="54" y="39" fill="#F2B880" font-size="15" font-weight="600" letter-spacing="2">ASK</text>
+    <g font-size="12">
+      <text x="20" y="84" fill="#E8EDF2" font-weight="600">System changes</text>
+      <text x="20" y="102" fill="#8A99A8" font-size="11">uninstalls, drivers, the registry</text>
+      <text x="20" y="136" fill="#E8EDF2" font-weight="600">Security switches</text>
+      <text x="20" y="154" fill="#8A99A8" font-size="11">antivirus, firewall, services</text>
+      <text x="20" y="188" fill="#E8EDF2" font-weight="600">Sending nobody asked for</text>
+      <text x="20" y="206" fill="#8A99A8" font-size="11">mail or messages in your name</text>
+    </g>
+    <line x1="20" y1="228" x2="300" y2="228" stroke="rgba(242,184,128,0.25)"/>
+    <text x="20" y="250" fill="#F2B880" font-size="11">one line in the chat; yes covers that</text>
+  </g>
+
+  <!-- RUN -->
+  <g transform="translate(648 64)">
+    <rect width="288" height="268" rx="10" fill="rgba(159,224,196,0.06)" stroke="rgba(159,224,196,0.45)"/>
+    <circle cx="30" cy="34" r="13" fill="none" stroke="#9FE0C4" stroke-width="1.5"/>
+    <path d="M24 34 L28.5 38.5 L36 29.5" fill="none" stroke="#9FE0C4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="54" y="39" fill="#9FE0C4" font-size="15" font-weight="600" letter-spacing="2">RUN</text>
+    <g font-size="12">
+      <text x="20" y="84" fill="#E8EDF2" font-weight="600">What your request needs</text>
+      <text x="20" y="102" fill="#8A99A8" font-size="11">installs, edits, git, builds</text>
+      <text x="20" y="136" fill="#E8EDF2" font-weight="600">Deletes and rewrites</text>
+      <text x="20" y="154" fill="#8A99A8" font-size="11">a backup first, then Undo</text>
+      <text x="20" y="188" fill="#E8EDF2" font-weight="600">Every step</text>
+      <text x="20" y="206" fill="#8A99A8" font-size="11">written to the action log</text>
+    </g>
+    <line x1="20" y1="228" x2="268" y2="228" stroke="rgba(159,224,196,0.25)"/>
+    <text x="20" y="250" fill="#9FE0C4" font-size="11">no approval cards to click</text>
+  </g>
+</svg>

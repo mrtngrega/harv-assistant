@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="370" viewBox="0 0 720 370" role="img" aria-labelledby="setup-title setup-desc" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">
+  <title id="setup-title">Setting Harv up with Claude Code</title>
+  <desc id="setup-desc">In Claude Code the user types "set up Harv"; the setup checks Node, Git and Python, installs Rust, installs dependencies, builds the app, offers voice and desktop control, asks a few questions and saves Harv's first memory notes.</desc>
+  <defs>
+    <linearGradient id="st-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#151f29"/><stop offset="1" stop-color="#0b1117"/>
+    </linearGradient>
+    <clipPath id="st-type"><rect x="58" y="70" height="24" width="89.8"><animate attributeName="width" values="0;0;89.8;89.8;0;0" keyTimes="0;0.0385;0.1154;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/></rect></clipPath>
+  </defs>
+  <rect width="720" height="370" rx="14" fill="url(#st-bg)"/>
+  <rect x="0.5" y="0.5" width="719" height="369" rx="14" fill="none" stroke="rgba(232,237,242,0.14)"/>
+  <circle cx="24" cy="22" r="5.5" fill="#E89A9A" opacity="0.75"/><circle cx="42" cy="22" r="5.5" fill="#F2B880" opacity="0.75"/><circle cx="60" cy="22" r="5.5" fill="#9FE0C4" opacity="0.75"/>
+  <text x="360" y="26" fill="#8A99A8" font-size="11" text-anchor="middle">claude · ~/Harv</text>
+  <line x1="0" y1="42" x2="720" y2="42" stroke="rgba(232,237,242,0.08)"/>
+  <text x="40" y="88" fill="#A8C8E8">&gt;</text>
+  <text x="58" y="88" fill="#E8EDF2" clip-path="url(#st-type)">set up Harv</text>
+    <g><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.1692;0.1846;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/>
+      <text x="40" y="120" fill="#9FE0C4">✓</text>
+      <text x="62" y="120" fill="#C9D3DC">Node 24, Git, Python</text>
+      <text x="520" y="120" fill="#8A99A8">found</text>
+    </g>
+    <g><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.2308;0.2462;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/>
+      <text x="40" y="144" fill="#9FE0C4">✓</text>
+      <text x="62" y="144" fill="#C9D3DC">Rust and the C++ build tools</text>
+      <text x="520" y="144" fill="#8A99A8">installed</text>
+    </g>
+    <g><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.3077;0.3231;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/>
+      <text x="40" y="168" fill="#F2B880">?</text>
+      <text x="62" y="168" fill="#C9D3DC">A few questions about you</text>
+      <text x="520" y="168" fill="#E8EDF2">answered</text>
+    </g>
+    <g><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.3846;0.4;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/>
+      <text x="40" y="192" fill="#F2B880">?</text>
+      <text x="62" y="192" fill="#C9D3DC">Extras you want now</text>
+      <text x="520" y="192" fill="#E8EDF2">voice, desktop</text>
+    </g>
+    <g><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.4615;0.4769;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/>
+      <text x="40" y="216" fill="#9FE0C4">✓</text>
+      <text x="62" y="216" fill="#C9D3DC">Dependencies</text>
+      <text x="520" y="216" fill="#8A99A8">npm install</text>
+    </g>
+    <g><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.5538;0.5692;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/>
+      <text x="40" y="240" fill="#9FE0C4">✓</text>
+      <text x="62" y="240" fill="#C9D3DC">The app</text>
+      <text x="520" y="240" fill="#8A99A8">built · Start menu</text>
+    </g>
+    <g><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.6462;0.6615;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/>
+      <text x="40" y="264" fill="#9FE0C4">✓</text>
+      <text x="62" y="264" fill="#C9D3DC">Voice: Whisper + Piper</text>
+      <text x="520" y="264" fill="#8A99A8">installed</text>
+    </g>
+    <g><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.7231;0.7385;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/>
+      <text x="40" y="288" fill="#9FE0C4">✓</text>
+      <text x="62" y="288" fill="#C9D3DC">First memory notes</text>
+      <text x="520" y="288" fill="#8A99A8">saved</text>
+    </g>
+    <g><animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="0;0.8154;0.8308;0.9385;0.9692;1" dur="13.0s" repeatCount="indefinite"/>
+      <text x="40" y="330" fill="#A8C8E8" font-weight="600">Harv is ready.</text>
+      <text x="168" y="330" fill="#C9D3DC">Start it from the Start menu.</text>
+    </g>
+</svg>

@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" role="img" aria-labelledby="auto-title auto-desc" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <title id="auto-title">AUTO picks the model for each message</title>
+  <desc id="auto-desc">Three steps: Haiku at low effort for small talk and quick facts, Sonnet at medium effort for most work, Opus at high effort for hard work. When a reply struggles, AUTO steps up to a bigger model by itself. Every reply is tagged with what ran.</desc>
+  <defs>
+    <linearGradient id="au-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#18232e"/><stop offset="1" stop-color="#0d141b"/>
+    </linearGradient>
+    <marker id="au-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 1 L9 5 L0 9 z" fill="#A8C8E8"/></marker>
+  </defs>
+  <rect width="960" height="300" rx="16" fill="url(#au-bg)"/>
+  <rect x="0.5" y="0.5" width="959" height="299" rx="16" fill="none" stroke="rgba(232,237,242,0.12)"/>
+  <text x="24" y="36" fill="#8A99A8" font-size="11" letter-spacing="3">AUTO · THE BEST RESULT FIRST, YOUR PLAN SECOND</text>
+
+  <!-- step-up path -->
+  <path d="M164 186 V84 Q164 76 172 76 H780 Q788 76 788 84 V104" fill="none" stroke="#A8C8E8" stroke-width="1.5" stroke-dasharray="5 4" marker-end="url(#au-arrow)">
+    <animate attributeName="stroke-dashoffset" values="18;0" dur="1.2s" repeatCount="indefinite"/>
+  </path>
+  <text x="476" y="64" fill="#A8C8E8" font-size="10.5" text-anchor="middle" letter-spacing="1">A REPLY STRUGGLES → IT STEPS UP BY ITSELF</text>
+
+  <!-- steps -->
+  <g font-size="12">
+    <g>
+      <rect x="24" y="188" width="280" height="88" rx="8" fill="#141d27" stroke="rgba(168,200,232,0.30)">
+        <animate attributeName="stroke" values="#A8C8E8;rgba(168,200,232,0.30);rgba(168,200,232,0.30);#A8C8E8" keyTimes="0;0.3;0.97;1" dur="6s" repeatCount="indefinite"/>
+      </rect>
+      <text x="40" y="216" fill="#E8EDF2" font-size="15" font-weight="600">Haiku</text>
+      <rect x="196" y="202" width="92" height="18" rx="4" fill="rgba(168,200,232,0.12)"/>
+      <text x="204" y="215" fill="#A8C8E8" font-size="10.5">[haiku·low]</text>
+      <text x="40" y="242" fill="#C9D3DC">small talk, quick facts,</text>
+      <text x="40" y="260" fill="#C9D3DC">one-line jobs</text>
+    </g>
+    <g>
+      <rect x="320" y="148" width="304" height="128" rx="8" fill="#141d27" stroke="rgba(168,200,232,0.30)">
+        <animate attributeName="stroke" values="rgba(168,200,232,0.30);rgba(168,200,232,0.30);#A8C8E8;rgba(168,200,232,0.30);rgba(168,200,232,0.30)" keyTimes="0;0.33;0.4;0.63;1" dur="6s" repeatCount="indefinite"/>
+      </rect>
+      <text x="336" y="176" fill="#E8EDF2" font-size="15" font-weight="600">Sonnet</text>
+      <rect x="484" y="162" width="124" height="18" rx="4" fill="rgba(168,200,232,0.12)"/>
+      <text x="492" y="175" fill="#A8C8E8" font-size="10.5">[sonnet·medium]</text>
+      <text x="336" y="204" fill="#C9D3DC">most of your work:</text>
+      <text x="336" y="222" fill="#C9D3DC">research, code, fixing things,</text>
+      <text x="336" y="240" fill="#C9D3DC">files and the browser</text>
+    </g>
+    <g>
+      <rect x="640" y="108" width="296" height="168" rx="8" fill="rgba(168,200,232,0.08)" stroke="rgba(168,200,232,0.30)">
+        <animate attributeName="stroke" values="rgba(168,200,232,0.30);rgba(168,200,232,0.30);#A8C8E8;rgba(168,200,232,0.30)" keyTimes="0;0.66;0.73;0.97" dur="6s" repeatCount="indefinite"/>
+      </rect>
+      <text x="656" y="136" fill="#E8EDF2" font-size="15" font-weight="600">Opus</text>
+      <rect x="828" y="122" width="92" height="18" rx="4" fill="rgba(168,200,232,0.12)"/>
+      <text x="836" y="135" fill="#A8C8E8" font-size="10.5">[opus·high]</text>
+      <text x="656" y="164" fill="#C9D3DC">hard work: new projects,</text>
+      <text x="656" y="182" fill="#C9D3DC">deep debugging, plans,</text>
+      <text x="656" y="200" fill="#C9D3DC">long write-ups</text>
+      <text x="656" y="252" fill="#8A99A8" font-size="11">or pick one yourself:</text>
+      <text x="656" y="268" fill="#8A99A8" font-size="11">/opus /sonnet /haiku</text>
+    </g>
+  </g>
+</svg>

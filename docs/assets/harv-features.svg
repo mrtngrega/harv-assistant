@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="372" viewBox="0 0 960 372" role="img" aria-labelledby="feat-title feat-desc" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace">
+  <title id="feat-title">What Harv does</title>
+  <desc id="feat-desc">Eight features: chats in tabs, memory by topic, projects, live hardware stats with plan usage, a terminal, file explorer and browser in every chat, a watchdog, voice, and desktop control with a stop button.</desc>
+  <defs>
+    <linearGradient id="ft-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#18232e"/><stop offset="1" stop-color="#0d141b"/>
+    </linearGradient>
+  </defs>
+  <rect width="960" height="372" rx="16" fill="url(#ft-bg)"/>
+  <rect x="0.5" y="0.5" width="959" height="371" rx="16" fill="none" stroke="rgba(232,237,242,0.12)"/>
+  <text x="24" y="38" fill="#8A99A8" font-size="11" letter-spacing="3">WHAT IT DOES</text>
+  <g transform="translate(24 60)" opacity="1">
+    <animate attributeName="opacity" values="0;0;1" keyTimes="0;0.231;1" dur="0.65s" fill="freeze"/>
+    <rect width="216" height="136" rx="10" fill="#141d27" stroke="rgba(232,237,242,0.16)"/>
+    <rect x="16" y="16" width="40" height="40" rx="8" fill="rgba(168,200,232,0.10)"/>
+    <g transform="translate(24 24) scale(1)"><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M4 4 h16 a2 2 0 0 1 2 2 v9 a2 2 0 0 1 -2 2 H10 l-4 3.5 V17 H4 a2 2 0 0 1 -2 -2 V6 a2 2 0 0 1 2 -2 Z"/><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M7 9 h10 M7 12.5 h6"/></g>
+    <text x="16" y="84" fill="#E8EDF2" font-size="13" font-weight="600">Chats in tabs</text>
+    <text x="16" y="104" fill="#8A99A8" font-size="11">each tab its own session,</text>
+    <text x="16" y="120" fill="#8A99A8" font-size="11">all of them one Harv</text>
+  </g>
+  <g transform="translate(256 60)" opacity="1">
+    <animate attributeName="opacity" values="0;0;1" keyTimes="0;0.351;1" dur="0.77s" fill="freeze"/>
+    <rect width="216" height="136" rx="10" fill="#141d27" stroke="rgba(232,237,242,0.16)"/>
+    <rect x="16" y="16" width="40" height="40" rx="8" fill="rgba(168,200,232,0.10)"/>
+    <g transform="translate(24 24) scale(1)"><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M6 3 h9 l4 4 v14 H6 Z M15 3 v4 h4"/><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M9 11 h7 M9 14.5 h7 M9 18 h4"/></g>
+    <text x="16" y="84" fill="#E8EDF2" font-size="13" font-weight="600">Memory</text>
+    <text x="16" y="104" fill="#8A99A8" font-size="11">plain notes by topic,</text>
+    <text x="16" y="120" fill="#8A99A8" font-size="11">pulled in when it fits</text>
+  </g>
+  <g transform="translate(488 60)" opacity="1">
+    <animate attributeName="opacity" values="0;0;1" keyTimes="0;0.438;1" dur="0.89s" fill="freeze"/>
+    <rect width="216" height="136" rx="10" fill="#141d27" stroke="rgba(232,237,242,0.16)"/>
+    <rect x="16" y="16" width="40" height="40" rx="8" fill="rgba(168,200,232,0.10)"/>
+    <g transform="translate(24 24) scale(1)"><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 6 a2 2 0 0 1 2 -2 h5 l2 2 h9 a2 2 0 0 1 2 2 v10 a2 2 0 0 1 -2 2 H4 a2 2 0 0 1 -2 -2 Z"/><circle fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" cx="9" cy="13" r="1.6"/><circle fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" cx="16" cy="11" r="1.6"/><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M10.6 13 h2 a2 2 0 0 0 2 -2"/></g>
+    <text x="16" y="84" fill="#E8EDF2" font-size="13" font-weight="600">Projects</text>
+    <text x="16" y="104" fill="#8A99A8" font-size="11">folder, git and a GitHub</text>
+    <text x="16" y="120" fill="#8A99A8" font-size="11">repo from one sentence</text>
+  </g>
+  <g transform="translate(720 60)" opacity="1">
+    <animate attributeName="opacity" values="0;0;1" keyTimes="0;0.505;1" dur="1.01s" fill="freeze"/>
+    <rect width="216" height="136" rx="10" fill="#141d27" stroke="rgba(232,237,242,0.16)"/>
+    <rect x="16" y="16" width="40" height="40" rx="8" fill="rgba(168,200,232,0.10)"/>
+    <g transform="translate(24 24) scale(1)"><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 13 h4 l2 -6 l4 12 l3 -9 l2 3 h5"/></g>
+    <text x="16" y="84" fill="#E8EDF2" font-size="13" font-weight="600">Live stats</text>
+    <text x="16" y="104" fill="#8A99A8" font-size="11">CPU, GPU, temps, fans</text>
+    <text x="16" y="120" fill="#8A99A8" font-size="11">and your plan usage</text>
+  </g>
+  <g transform="translate(24 212)" opacity="1">
+    <animate attributeName="opacity" values="0;0;1" keyTimes="0;0.558;1" dur="1.13s" fill="freeze"/>
+    <rect width="216" height="136" rx="10" fill="#141d27" stroke="rgba(232,237,242,0.16)"/>
+    <rect x="16" y="16" width="40" height="40" rx="8" fill="rgba(168,200,232,0.10)"/>
+    <g transform="translate(24 24) scale(1)"><rect fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" x="2" y="4" width="20" height="16" rx="2"/><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M2 8 h20 M6 12 l3 2.5 l-3 2.5 M11 17 h5"/></g>
+    <text x="16" y="84" fill="#E8EDF2" font-size="13" font-weight="600">Tools in every chat</text>
+    <text x="16" y="104" fill="#8A99A8" font-size="11">terminal, file explorer,</text>
+    <text x="16" y="120" fill="#8A99A8" font-size="11">a browser Harv drives</text>
+  </g>
+  <g transform="translate(256 212)" opacity="1">
+    <animate attributeName="opacity" values="0;0;1" keyTimes="0;0.600;1" dur="1.25s" fill="freeze"/>
+    <rect width="216" height="136" rx="10" fill="#141d27" stroke="rgba(232,237,242,0.16)"/>
+    <rect x="16" y="16" width="40" height="40" rx="8" fill="rgba(168,200,232,0.10)"/>
+    <g transform="translate(24 24) scale(1)"><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M12 2 l8 3 v6 c0 5 -3.5 9 -8 11 c-4.5 -2 -8 -6 -8 -11 V5 Z"/><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M8.5 12 l2.5 2.5 l4.5 -5"/></g>
+    <text x="16" y="84" fill="#E8EDF2" font-size="13" font-weight="600">Watchdog</text>
+    <text x="16" y="104" fill="#8A99A8" font-size="11">heat, hogs, miners and</text>
+    <text x="16" y="120" fill="#8A99A8" font-size="11">Defender detections</text>
+  </g>
+  <g transform="translate(488 212)" opacity="1">
+    <animate attributeName="opacity" values="0;0;1" keyTimes="0;0.635;1" dur="1.37s" fill="freeze"/>
+    <rect width="216" height="136" rx="10" fill="#141d27" stroke="rgba(232,237,242,0.16)"/>
+    <rect x="16" y="16" width="40" height="40" rx="8" fill="rgba(168,200,232,0.10)"/>
+    <g transform="translate(24 24) scale(1)"><rect fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" x="9" y="2" width="6" height="12" rx="3"/><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M5 11 a7 7 0 0 0 14 0 M12 18 v4 M8.5 22 h7"/></g>
+    <text x="16" y="84" fill="#E8EDF2" font-size="13" font-weight="600">Voice</text>
+    <text x="16" y="104" fill="#8A99A8" font-size="11">Whisper hears you,</text>
+    <text x="16" y="120" fill="#8A99A8" font-size="11">Piper answers</text>
+  </g>
+  <g transform="translate(720 212)" opacity="1">
+    <animate attributeName="opacity" values="0;0;1" keyTimes="0;0.664;1" dur="1.49s" fill="freeze"/>
+    <rect width="216" height="136" rx="10" fill="#141d27" stroke="rgba(232,237,242,0.16)"/>
+    <rect x="16" y="16" width="40" height="40" rx="8" fill="rgba(168,200,232,0.10)"/>
+    <g transform="translate(24 24) scale(1)"><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M5 3 l14 7 l-6 2 l-2 6 Z"/><path fill="none" stroke="#A8C8E8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="M13 12 l6 6"/></g>
+    <text x="16" y="84" fill="#E8EDF2" font-size="13" font-weight="600">Desktop control</text>
+    <text x="16" y="104" fill="#8A99A8" font-size="11">clicks and types for you,</text>
+    <text x="16" y="120" fill="#8A99A8" font-size="11">with a STOP button</text>
+  </g>
+</svg>
