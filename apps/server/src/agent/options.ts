@@ -25,6 +25,7 @@ import {
 } from './chatTools.ts';
 import { stripBilledCredentials } from '../env.ts';
 import { blockedFetchNote } from './blockedPages.ts';
+import { sourceGap, toolKey } from './sourceCheck.ts';
 import { codeMapPath, refreshCodeMap } from './codeMap.ts';
 import { memoryContext } from './memory.ts';
 
@@ -89,8 +90,8 @@ export interface ChatContext {
   desktop?: McpStdioServerConfig;
   /** The monitor desktop control works on, when the PC has more than one (the user's pick, else the smallest). */
   desktopArea?: WorkArea | null;
-  /** A note after a tool call when the session runs out mid-reply: stop cleanly (usage/budget.ts). */
-  usageStop?: () => string;
+  /** Notes after a tool call: a model AUTO stepped up to mid-reply, the plan meter (usage/budget.ts). */
+  midReply?: () => string;
 }
 
 /** Windows-MCP's own rules: the pill is out of captures, and the user's input pauses Harv. */
@@ -269,14 +270,32 @@ function gateHooks(chat?: ChatContext): Partial<Record<HookEvent, HookCallbackMa
   }
   const { gate, tabId } = chat;
   const args = (input: { tool_input: unknown }) => (input.tool_input ?? {}) as Record<string, unknown>;
+  // What this reply called, for the source check at its end (agent/sourceCheck.ts).
+  const called = new Set<string>();
   return {
     PreToolUse: [
       {
         // A red action waits for the user's answer inside this hook, so give it all the time it needs.
         timeout: 24 * 60 * 60,
         hooks: [
-          async (input, _id, { signal }) =>
-            input.hook_event_name === 'PreToolUse' ? gate.preToolUse(tabId, input.tool_name, args(input), input.tool_use_id, signal) : {},
+          async (input, _id, { signal }) => {
+            if (input.hook_event_name !== 'PreToolUse') return {};
+            called.add(toolKey(input.tool_name, args(input)));
+            return gate.preToolUse(tabId, input.tool_name, args(input), input.tool_use_id, signal);
+          },
+        ],
+      },
+    ],
+    // Persona rule 7 as a check: an unchecked or search-summary answer goes back once to read the sources.
+    Stop: [
+      {
+        hooks: [
+          async (input) => {
+            if (input.hook_event_name !== 'Stop') return {};
+            const gap = input.stop_hook_active ? null : sourceGap(input.last_assistant_message ?? '', called);
+            if (!gap) called.clear();
+            return gap ? { decision: 'block' as const, reason: gap } : {};
+          },
         ],
       },
     ],
@@ -288,7 +307,7 @@ function gateHooks(chat?: ChatContext): Partial<Record<HookEvent, HookCallbackMa
             const note = [
               gate.done(input.tool_name, args(input), input.tool_use_id, input.tool_response),
               blockedFetchNote(input.tool_name, args(input), input.tool_response),
-              chat.usageStop?.(),
+              chat.midReply?.(),
             ]
               .filter(Boolean)
               .join('\n\n');

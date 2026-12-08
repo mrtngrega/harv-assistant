@@ -52,7 +52,9 @@ describe('memory', () => {
   });
 
   it('rejects oversized memories', () => {
-    expect(() => remember('big', 'x'.repeat(2001), tempDir())).toThrow(/under 2000/);
+    expect(() => remember('big', 'x'.repeat(2001), tempDir())).toThrow(
+      /2001 characters, over the 2000.*Don't cut facts.*split it into notes by topic/,
+    );
   });
 
   // 2026-11-20: by topic. Core notes in full, the rest as an index line; nothing is cut, however many there are.

@@ -25,6 +25,11 @@ const cases = [
   ['ps aux; pkill -f node', true],
   ['x=$(pgrep -f vite)', true],
   ['sudo pkill -f harv', true],
+  ["node -e \"const fs=require('fs');fs.writeFileSync('a.ts', s.replace('x', 'y\\n'))\"", true],
+  ["python -I -c \"open('a.txt','w').write('a\\nb')\"", true],
+  ["node -e \"const fs=require('fs');fs.writeFileSync('a.ts', s.replace('x', 'y'))\"", false],
+  ['node -e "console.log(\'a\\nb\')"', false],
+  ['node scripts/x.mjs "C:\\\\a"', false],
 ];
 let bad = 0;
 for (const [command, deny] of cases) {

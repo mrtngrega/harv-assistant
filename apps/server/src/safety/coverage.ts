@@ -130,7 +130,8 @@ export function coverage(tool: string, input: Record<string, unknown>, verdict: 
   const big = skipped.find((s) => !rebuilt.includes(s.path));
   if (big)
     return {
-      gap: `Too big to back up: ${big.path} (${size(big.bytes)}${big.files > 1 ? `, ${big.files}+ files` : ''}).`,
+      // measure() stops at the backup limit, so both numbers are a floor (2026-12-08: "504 MB" for 9.8 GB).
+      gap: `Too big to back up: ${big.path} (over ${size(big.bytes)}${big.files > 1 ? `, ${big.files}+ files` : ''}).`,
       more,
       rebuilt,
     };

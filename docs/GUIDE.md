@@ -16,6 +16,7 @@ Harv is one assistant in many tabs. Everything below works on your own Claude su
 - **Esc** stops the current reply (and whatever it was doing).
 - **Attach:** the ATTACH menu, drag files in, or `@` to attach a path. Files on your PC are attached by path, like in Claude Code.
 - **Thinking** shows folded under a reply. Tools show as small lines; click to see what ran.
+- **Facts you'll act on are checked:** prices, specs, what fits your device, how to fix something. A reply that says it's from memory, or rests only on search results, goes back once by itself to read the sources.
 
 ## AUTO: the model picker
 
@@ -26,7 +27,7 @@ The header's model switcher starts on **AUTO**: a small classifier picks the mod
 Every step Harv takes passes a gate built on Claude Code's hooks, which can't be skipped. It ends one of three ways:
 
 - **Run:** what your request plainly covers just runs, and file changes are backed up first. Each step that changed something has **Undo** on its line, and the action log in the expanded stats panel lists everything.
-- **Ask:** steps beyond your request wait in the chat with one line saying exactly what waits: uninstalling, drivers, the registry, services and startup, killing programs you didn't mention, force pushes, sending messages nobody asked for, risky desktop clicks. Answer yes or no in your own words, or with the Yes / No buttons.
+- **Ask:** steps beyond your request wait in the chat with one line saying exactly what waits: uninstalling, drivers, the registry, services and startup, killing programs you didn't mention, force pushes, sending messages nobody asked for, risky desktop clicks. Answer yes or no in your own words, or with the Yes / No buttons. A step you planned earlier ("make a backup, and delete it once it works") runs once you say it works.
 - **Never:** per-token billing; reading your login secrets (Claude's credentials, browser profiles, password stores, SSH private keys, `.env` files); wiping the system disk.
 
 **Giving access:** say it in your own words ("you have full access to this PC", "don't ask, do all of it", "you have my approval") and Harv stops asking for those steps for the rest of that chat, across restarts too. Say "always" or "from now on" and it becomes a lasting rule for every chat, listed in Settings › Safety › Your rules, where you can remove it (or tell him to take it back). The three "never" items never lift.
@@ -89,7 +90,7 @@ New skills: ask Harv ("find a skill for…"); he reviews one before anything is 
 
 ## Tools in every chat
 
-- **Terminal:** a PowerShell per chat; Harv can type into it and read it (`terminal_run`), in its own Terminal tab so you can watch.
+- **Terminal:** a PowerShell per chat; Harv can type into it and read it (`terminal_run`), in its own Terminal tab so you can watch. A command that needs your password runs there, and you type the password in that tab, never in the chat.
 - **File Explorer:** works like Windows 11's: drag and drop, the Recycle Bin, newest first, send a file to the chat.
 - **Browser:** a real browser inside the window, shared by every chat. Harv can open pages, click, type, upload and download; logins and payments stay yours (the gate holds sending and buying).
 - **Scheduled tasks:** "every morning at 8, check…" runs in the chat that made it (missed runs happen once at the next start).

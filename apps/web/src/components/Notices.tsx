@@ -5,7 +5,7 @@ import {
   dismissNotice,
   lineOf,
   reopen,
-  SAY_MS,
+  shownMs,
   setNoticeOpen,
   setRecentOpen,
   useHang,
@@ -29,8 +29,8 @@ function actionsOf(n: QueuedNotice): NoticeAction[] {
 /**
  * Harv says his notices (docs/PLAN.md §6ad): one line in a bubble under his face when the hammock
  * shows (`useHang`), else near the top of the chat area. Click it for the detail and its actions.
- * Normal ones go after SAY_MS (a thin line runs down); warnings are amber and stay; urgent ones are
- * amber, stronger and glow. The rest wait behind it ("+2"), urgent first.
+ * Each goes by itself (a thin line runs down): normal ones after 3 s, warnings (amber) and urgent ones
+ * (amber, stronger, a glow) after 10 s; Recent keeps them all. The rest wait behind it ("+2"), urgent first.
  */
 export function NoticeBubble() {
   const { queue, open } = useNotices();
@@ -38,10 +38,10 @@ export function NoticeBubble() {
   const { motion } = useSettings();
   const head = queue[0];
 
-  // A normal notice goes by itself, unless its detail is open.
+  // Every notice goes by itself, unless its detail is open (the user, 2026-12-05: none should stay).
   useEffect(() => {
-    if (!head || head.level !== 'normal' || open) return;
-    const timer = window.setTimeout(() => dismissNotice(head.id), SAY_MS);
+    if (!head || open) return;
+    const timer = window.setTimeout(() => dismissNotice(head.id), shownMs(head.level));
     return () => clearTimeout(timer);
   }, [head, open]);
 
@@ -86,12 +86,12 @@ export function NoticeBubble() {
                 +{more}
               </span>
             )}
-            {head.level === 'normal' && !open && motion && (
+            {!open && motion && (
               <i
                 key={head.id}
                 aria-hidden="true"
-                className="absolute inset-x-3.5 bottom-[3px] h-px origin-left bg-accent/55"
-                style={{ animation: `notice-fade ${SAY_MS}ms linear forwards` }}
+                className={`absolute inset-x-3.5 bottom-[3px] h-px origin-left ${AMBER(head) ? 'bg-warn/55' : 'bg-accent/55'}`}
+                style={{ animation: `notice-fade ${shownMs(head.level)}ms linear forwards` }}
               />
             )}
           </button>

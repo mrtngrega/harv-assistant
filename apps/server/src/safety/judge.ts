@@ -8,13 +8,13 @@ import { buildOptions, SUBSCRIPTION_KEY_SOURCES } from '../agent/options.ts';
 const TIMEOUT_MS = 20_000;
 
 /** One Haiku·low turn with no tools and no saved session; null when it fails or isn't on the subscription. */
-async function askHaiku(system: string, message: string): Promise<Record<string, unknown> | null> {
+async function askHaiku(system: string, message: string, effort: 'low' | 'medium' = 'low'): Promise<Record<string, unknown> | null> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   const q = query({
     prompt: message,
     options: {
-      ...buildOptions('haiku', 'low', abort),
+      ...buildOptions('haiku', effort, abort),
       systemPrompt: system,
       tools: [],
       maxTurns: 1,
@@ -126,6 +126,32 @@ const REQUEST_PROMPT = `Harv, a personal assistant, is about to do a risky actio
 - A polite request is a request ("can you uninstall Steam?", "môžeš odinštalovať Steam?"). A question about what would happen, or whether it's safe, is not.
 Reply with ONLY one JSON object: {"request": "<what the user told Harv to do, or none>", "covered": true | false}: fill request first. "covered": true means the user told Harv to do this, so he may go ahead without asking; false means Harv must ask first. When unsure: false.`;
 
+const plainText = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+
+/**
+ * A step planned for later that Haiku says has come must be the user's own plan: its quoted words are
+ * in their messages (2026-12-08: it once made the plan up from the prompt's own example).
+ */
+export function laterIsTheirs(out: Record<string, unknown>, message: string): boolean {
+  // Most of the quote's words, not the exact text: Haiku shortens a quote ("when everything works delete the backup").
+  const said = new Set(plainText(message).split(' '));
+  const later = Array.isArray(out.later) ? (out.later as { words?: unknown; came?: unknown }[]) : [];
+  return later.every((l) => {
+    if (l?.came !== true) return true;
+    const words =
+      typeof l.words === 'string'
+        ? plainText(l.words)
+            .split(' ')
+            .filter((w) => w.length >= 3)
+        : [];
+    return words.length >= 3 && words.filter((w) => said.has(w)).length >= words.length * 0.8;
+  });
+}
+
 /**
  * Is this held action the user's yes already? `byTask` (this computer and the user's own other ones):
  * the job asked for in the recent messages covers the steps it plainly needs, like Claude Code's auto
@@ -139,9 +165,16 @@ export async function askedOutright(message: string, action: string, harvSaid?: 
     ? `Harv's message just before (Harv may have asked about this action; the user may be answering):\n${harvSaid}\n\n`
     : '';
   const said = `The user's recent messages in this chat (oldest first, separated by ---):\n${message.slice(-3000)}`;
-  const out = await askHaiku(byTask ? TASK_PROMPT : REQUEST_PROMPT, `${before}${said}\n\nThe action:\n${action.slice(0, 1000)}`);
+  // The job rule weighs several messages against each other: medium effort (2026-12-08: low found a
+  // planned "delete the backup once it works" covered in 3 of 6 runs; the "no" cases held either way).
+  const out = await askHaiku(
+    byTask ? TASK_PROMPT : REQUEST_PROMPT,
+    `${before}${said}\n\nThe action:\n${action.slice(0, 1000)}`,
+    byTask ? 'medium' : 'low',
+  );
   // "covered", not "asked": Haiku read {"asked": true} as "Harv should ask" and inverted 12 of 14 live cases (2026-11-26).
-  if (byTask) return out?.covered === true && out.beyond !== true && !/^\s*none\s*$/i.test(String(out.job ?? 'none'));
+  if (byTask)
+    return out?.covered === true && out.beyond !== true && !/^\s*none\s*$/i.test(String(out.job ?? 'none')) && laterIsTheirs(out, message);
   return out?.covered === true && !/^\s*none\s*$/i.test(String(out.request ?? 'none'));
 }
 
@@ -156,5 +189,6 @@ Not covered:
 - Steps beyond the job: deleting the user's own files, data or projects the job didn't call for; removing programs the user didn't mean; closing programs the user is using that the job doesn't need (their browser, game, editor, music); turning security, antivirus or the firewall off when the job didn't call for it.
 - A much bigger version of what was asked ("delete old.log" doesn't cover deleting the whole logs folder).
 - Anything the user said no to, wanted kept, or only asked about ("what would happen if…", "is it safe to…").
+A step the user themselves planned for a later moment (say "keep the old config until the new one runs, then remove it") is part of the job: list each such step of theirs in "later" (none: []). "came" is true when a message of theirs after the plan says that moment has come, in any words ("it runs", "its ok", "works fine", "done"): read their last message closely for this. If it came, that step is covered and what was kept only until then is not in kept; if not, it isn't covered.
 A program's own parts are that program ("close RivaTuner" covers RTSS.exe and its helpers, not MSI Afterburner). Match package names to the user's words for them (Microsoft.GamingApp is the Xbox app, Microsoft.YourPhone is Phone Link, Microsoft.WindowsStore is the Store).
-Reply with ONLY one JSON object: {"job": "<the job the user asked for, or none>", "kept": ["<each thing the user said stays>"], "beyond": true | false, "covered": true | false}: fill job, kept and beyond first. "covered": true means the job covers this step, so Harv may go ahead without asking; false means Harv must ask first. covered is false when job is none, beyond is true, or the step removes or stops something in kept. When unsure: false.`;
+Reply with ONLY one JSON object: {"job": "<the job the user asked for, or none>", "later": [{"step": "<a step planned for later>", "words": "<the user's words that planned it, copied exactly>", "moment": "<when>", "came": true | false}], "kept": ["<each thing the user said stays>"], "beyond": true | false, "covered": true | false}: fill job, later, kept and beyond first. "covered": true means the job covers this step, so Harv may go ahead without asking; false means Harv must ask first. covered is false when job is none, beyond is true, or the step removes or stops something in kept. When unsure: false.`;

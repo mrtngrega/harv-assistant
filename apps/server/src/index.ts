@@ -160,6 +160,8 @@ const gate = new SafetyGate(actions, {
   desktopArea: () => (loadSettings().desktopControl ? windowsMcp.area() : null),
   desktopGrant: grantDesktop,
   desktopPin: pinWindows,
+  // The user's own messages from the saved chat: their job and access count after a restart and from the other computer.
+  userMessages: (tabId, limit) => store.userMessages(tabId, limit),
 });
 // Harv says what he'll do before his first tool call (the user's report note, 2026-11-17).
 gate.sayFirst = true;

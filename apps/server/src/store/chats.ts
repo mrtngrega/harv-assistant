@@ -1,6 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { HISTORY_QUERY_MAX, type ChatSnapshot, type HistoryItem, type LineKind, type Project, type StoredLine } from '@harv/shared';
+import { SCHEDULED_TAG } from '../schedule/schedule.ts';
+
+/** `ref` on a 'you' line another chat handed over: the task, never the user's own words. */
+export const HANDOFF_REF = 'handoff';
 
 type LineRow = {
   kind: LineKind;
@@ -352,6 +356,29 @@ export class ChatStore {
       )
       .all(id, RESTORE_LINES) as LineRow[];
     return { ...chat, lines: rows.map(fromRow) };
+  }
+
+  /**
+   * What the user typed in a chat, oldest first, at most `limit`: on either computer (lines sync) and
+   * before a restart too. The safety gate reads the job they asked for and their words of access from it
+   * (2026-12-08: "delete the backup once it works", typed on the notebook, was lost to the PC's restart,
+   * so the delete was held). Hand-offs and scheduled turns aren't their words.
+   */
+  userMessages(chatId: string, limit = 200): string[] {
+    const rows = this.db
+      .prepare(
+        "SELECT kind, text, ref FROM (SELECT id, kind, text, ref FROM lines WHERE chat_id = ? AND kind IN ('you', 'notice') ORDER BY id DESC LIMIT ?) ORDER BY id",
+      )
+      .all(chatId, limit * 2) as { kind: string; text: string; ref: string | null }[];
+    const typed: string[] = [];
+    rows.forEach((r, i) => {
+      if (r.kind !== 'you' || !r.text.trim() || r.ref === HANDOFF_REF || r.text.startsWith(SCHEDULED_TAG)) return;
+      // Hand-offs stored before HANDOFF_REF: the line right after "Handed over from …".
+      const before = rows[i - 1];
+      if (before?.kind === 'notice' && before.text.startsWith('Handed over from')) return;
+      typed.push(r.text);
+    });
+    return typed.slice(-limit);
   }
 
   /**

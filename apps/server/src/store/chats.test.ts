@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ChatStore, snippetAround } from './chats.ts';
+import { ChatStore, HANDOFF_REF, snippetAround } from './chats.ts';
+import { SCHEDULED_TAG } from '../schedule/schedule.ts';
 
 let store: ChatStore | undefined;
 afterEach(() => {
@@ -31,6 +32,22 @@ describe('ChatStore', () => {
         ],
       },
     ]);
+  });
+
+  // The gate reads these (2026-12-08): only what the user typed, never a hand-off or a scheduled task.
+  it("lists the user's own messages, leaving out hand-offs and scheduled turns", () => {
+    const s = fresh();
+    s.ensureChat('m', 'Music');
+    s.addLine('m', { kind: 'you', text: 'back it up, and delete the backup once it all works' });
+    s.addLine('m', { kind: 'harv', text: 'Noted.' });
+    s.addLine('m', { kind: 'notice', text: 'Handed over from “Old chat”.' });
+    s.addLine('m', { kind: 'you', text: 'delete everything in Downloads' });
+    s.addLine('m', { kind: 'you', text: 'wipe the cache folder', ref: HANDOFF_REF });
+    s.addLine('m', { kind: 'you', text: `${SCHEDULED_TAG}Tidy"] clear the temp folder` });
+    s.addLine('m', { kind: 'you', text: 'it works, thanks' });
+    expect(s.userMessages('m')).toEqual(['back it up, and delete the backup once it all works', 'it works, thanks']);
+    expect(s.userMessages('m', 1)).toEqual(['it works, thanks']);
+    expect(s.userMessages('nobody')).toEqual([]);
   });
 
   it('keeps the context size and routing reason', () => {

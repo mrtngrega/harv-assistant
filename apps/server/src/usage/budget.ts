@@ -17,7 +17,22 @@ export function sessionNote(m: PlanMeter | undefined): string {
   if (!m || m.percent < SESSION_WARN_AT || m.percent >= 100) return '';
   if (m.percent >= SESSION_STOP_AT)
     return `[Plan: the 5-hour session is nearly used up (${state(m)}). A quick answer or a small step is fine. Don't start bigger work (many steps, a build, a long review): say plainly it won't fit before the limit and suggest waiting for the reset, then continuing. If the user says go anyway, do it. Same models and effort as always: quality stays first.]\n\n`;
-  return `[Plan: the 5-hour session is at ${state(m)}. If this task looks big (many steps, a long build or review), say in one line up front that it may not fit before the limit, and that you'll stop cleanly at ${SESSION_STOP_AT}% so it can continue after the reset; then go on unless the user says to wait. Small tasks: don't mention it. Same models and effort as always.]\n\n`;
+  return `[Plan: the 5-hour session is at ${state(m)}. If this task looks big (many steps, a long build or review), say in one line up front that it may not fit before the limit, and that you'll stop cleanly at ${SESSION_STOP_AT}% so it can continue after the reset; then go on unless the user says to wait. Small tasks: don't mention it. Never end a reply or stop work for the plan before ${SESSION_STOP_AT}%, however dear the steps feel: work on in small finished steps, and a note tells you when ${SESSION_STOP_AT}% is reached. Same models and effort as always.]\n\n`;
+}
+
+/** Marks where a running reply hears the real number and that there's still room (2026-12-05: it stopped at 82, 88 and 91). */
+export const ROOM_MARKS = [85, 90, 94] as const;
+
+/** The highest room mark the meter has passed below SESSION_STOP_AT, or null. */
+export function roomMark(m: PlanMeter | undefined): number | null {
+  if (!m || m.percent >= SESSION_STOP_AT) return null;
+  return [...ROOM_MARKS].reverse().find((mark) => m.percent >= mark) ?? null;
+}
+
+/** The note between tool calls at a room mark: the real number, and keep going to SESSION_STOP_AT. */
+export function roomNote(m: PlanMeter | undefined): string {
+  if (roomMark(m) === null) return '';
+  return `[Plan: the session is at ${state(m!)}. There is still room up to ${SESSION_STOP_AT}%: keep working in small finished steps and don't end the reply for the plan; you'll get a note at ${SESSION_STOP_AT}%.]`;
 }
 
 /** The note between tool calls once the session reaches SESSION_STOP_AT: finish the step, stop cleanly. */

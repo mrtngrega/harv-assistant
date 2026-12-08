@@ -1,6 +1,6 @@
 import type { PlanMeter, PlanUsage } from '@harv/shared';
 import { describe, expect, it } from 'vitest';
-import { costGuideText, sessionNote, stopNote, usageText, windowOf } from './budget.ts';
+import { costGuideText, roomMark, roomNote, sessionNote, stopNote, usageText, windowOf } from './budget.ts';
 
 const at = (percent: number, resetsAt: number | null = Date.UTC(2026, 10, 11, 2, 10)): PlanMeter => ({
   kind: 'session',
@@ -30,6 +30,15 @@ describe('the end of the session', () => {
     expect(stopNote(at(92))).toBe('');
     expect(stopNote(at(96))).toBe('');
     expect(sessionNote(at(92))).toMatch(/stop cleanly at 97%/);
+  });
+
+  // 2026-12-04/05: Harv ended replies at 82, 88 and 91% "because the session is almost at the limit".
+  it('tells a turn not to stop for the plan before 97%, and a running reply that there is room at 85/90/94', () => {
+    expect(sessionNote(at(82))).toMatch(/Never end a reply or stop work for the plan before 97%/);
+    expect([80, 85, 89, 90, 93.6, 94, 96.9, 97].map((p) => roomMark(at(p)))).toEqual([null, 85, 85, 90, 90, 94, 94, null]);
+    expect(roomNote(at(88))).toMatch(/at 88% used.*still room up to 97%: keep working/);
+    expect(roomNote(at(80))).toBe('');
+    expect(roomNote(at(97))).toBe('');
   });
 
   it('from 97% starts no bigger work and stops a running reply cleanly', () => {

@@ -4,11 +4,11 @@ import { createStore } from './createStore.ts';
 /**
  * Harv's own notices, said through his presence (docs/PLAN.md §6ad): in the app a bubble hangs
  * from his face, outside it the desktop pill says the line (Windows). Three levels:
- * - urgent (a threat, protection off, overheating, the plan limit): chime, stays, and a system
+ * - urgent (a threat, protection off, overheating, the plan limit): chime, gone after 10 s, a system
  *   notification outside the app;
  * - warning (a waiting yes, question or plan, usage 75/90 %, a busy program, an error, a sync
- *   conflict): chime, amber, stays until clicked;
- * - normal (a reply in another chat, a scheduled task, a project synced): tick, gone after ~6 s.
+ *   conflict): chime, amber, gone after 10 s (Recent keeps every notice);
+ * - normal (a reply in another chat, a scheduled task, a project synced): tick, gone after 3 s.
  * This file is the pure part (levels, the queue, Recent) plus the store; `noticeFeed.ts` turns
  * server messages into notices.
  */
@@ -49,8 +49,12 @@ export interface RecentNotice {
   away: boolean;
 }
 
-/** A normal notice goes by itself after this. */
-export const SAY_MS = 6000;
+/** A normal notice goes by itself after this (the user, 2026-12-05: 3 s). */
+export const SAY_MS = 3000;
+/** A warning or urgent notice goes by itself after this; Recent keeps it (the user, 2026-12-05: 10 s, none stay). */
+export const WARN_MS = 10_000;
+/** How long a notice of this level stays on screen. */
+export const shownMs = (level: NoticeLevel): number => (level === 'normal' ? SAY_MS : WARN_MS);
 /** The same thing doesn't sound again within this. */
 export const QUIET_REPEAT_MS = 60_000;
 /** Recent keeps at most this many. */

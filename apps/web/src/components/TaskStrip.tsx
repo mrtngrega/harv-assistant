@@ -6,11 +6,14 @@ import { formatElapsed } from '../lib/format.ts';
 import { STRIP_ACTION, STRIP_BAND, STRIP_GLYPH, STRIP_QUIET, STRIP_ROW } from './strip.ts';
 
 const GLYPH: Record<BackgroundTask['status'], string> = { running: '⟳', completed: '✓', failed: '✗', stopped: '■' };
-/** How long an ended task stays in the strip: a failure longer, so it isn't missed (the user's report, 2026-11-09: they never went away). */
+/**
+ * How long an ended task stays in the strip: a failure longer, so it isn't missed (the user's reports,
+ * 2026-11-09: they never went away; 2026-12-04: a minute, and ten for a failure, still felt like always).
+ */
 export const SHOWN_MS: Record<Exclude<BackgroundTask['status'], 'running'>, number> = {
-  completed: 60_000,
-  stopped: 60_000,
-  failed: 10 * 60_000,
+  completed: 15_000,
+  stopped: 15_000,
+  failed: 60_000,
 };
 
 /** Still in the strip at `now`: running, or ended less than its time ago. */
@@ -34,8 +37,8 @@ function kindOf(task: BackgroundTask): string {
 
 /**
  * The chat's background agents and shells, just above the status line:
- * "⟳ general-purpose · Find the radio API · 2m 05s · Grep ■". Ended ones stay a minute with
- * their outcome (a failure ten), and can be dismissed sooner. The strip runs its own clock for
+ * "⟳ general-purpose · Find the radio API · 2m 05s · Grep ■". Ended ones stay 15 s with
+ * their outcome (a failure a minute), and can be dismissed sooner. The strip runs its own clock for
  * that: the server sends the list only when something changes.
  */
 export function TaskStrip({ tab }: { tab: Tab | undefined }) {

@@ -110,6 +110,11 @@ export interface GateHooks {
    * (windows_mcp_quiet.py), or stays where it opens with null (one monitor, or the message named another).
    */
   desktopPin?: (area: WorkArea | null) => void;
+  /**
+   * What the user typed in a chat, oldest first, from the saved history: on either computer and before a
+   * restart (no hand-offs or scheduled turns). Without it, only what reached this gate since it started.
+   */
+  userMessages?: (tabId: string, limit: number) => string[];
 }
 
 type Decision = {
@@ -462,6 +467,23 @@ export class SafetyGate {
     void this.answerHeld(tabId, text);
   }
 
+  /**
+   * The user's last `limit` messages in a chat: the saved history when there is one (2026-12-08: the job
+   * "delete the backup once it works", typed on the notebook the day before, never reached the PC's gate
+   * after its restart), else what this gate heard since it started.
+   */
+  private typed(tabId: string, heard: Map<string, string[]>, limit: number, cut: number): string[] {
+    if (tabId.startsWith('review-')) return [];
+    const saved = this.hooks.userMessages?.(tabId, limit).map((t) => t.slice(0, cut));
+    return saved?.length ? saved : (heard.get(tabId) ?? []);
+  }
+
+  /** The user's recent messages for the judge, or this turn's text when there are none. */
+  private recentOf(tabId: string, turn: string): string {
+    const recent = this.typed(tabId, this.recentAsks, RECENT_ASKS, 600);
+    return (recent.length ? recent : [turn]).join('\n---\n');
+  }
+
   private noteSaid(tabId: string, text: string): void {
     // A share from the phone (review-…) is someone else's text, not the user's words.
     if (tabId.startsWith('review-') || !text.trim()) return;
@@ -479,7 +501,7 @@ export class SafetyGate {
       return 'Not allowed: only the user, in their own message in this chat, can give access (not a hand-off, a scheduled task or outside text).';
     const words = plainWords(req.words);
     if (words.length < 6) return 'Not allowed: quote the user’s own words that give the access (a few words, exactly as they wrote them).';
-    const said = this.said.get(tabId) ?? [];
+    const said = this.typed(tabId, this.said, 200, 4000);
     if (!said.some((m) => plainWords(m).includes(words)))
       return `Not allowed: "${req.words}" isn't in any message the user typed in this chat. Quote their words exactly, or ask them.`;
     const kinds = [...new Set(req.kinds)];
@@ -769,7 +791,7 @@ export class SafetyGate {
         // the word lists above only say a quick yes, they never refuse (the user, 2026-12-03).
         (!outward || this.userTurn.get(tabId) !== false) &&
         (await askedOutright(
-          own || outward ? (this.recentAsks.get(tabId) ?? [turn]).join('\n---\n') : turn,
+          own || outward ? this.recentOf(tabId, turn) : turn,
           describe(tool, input, verdict) + (outward ? outwardDetail(tool, input, risk?.why) : ''),
           this.harvSaid.get(tabId),
           own && !outward,

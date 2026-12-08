@@ -2,13 +2,14 @@ import type { ApprovalRequest } from '@harv/shared';
 import type { Tab } from './chatStore.ts';
 import type { Moon } from './presence.ts';
 import { countdown } from './format.ts';
+import { shownMs } from './notices.ts';
 import { heldWaiting, isHeld } from './turns.ts';
 
 /**
  * Harv's face on the desktop (pass C, C2; the app's pill, src-tauri/src/pill.rs): what it shows while
  * Harv's own window isn't in front. Pure, so it's tested; desktop.ts feeds it and sends the result.
  * Nothing at rest. What needs the user wins (amber, a dot after a few seconds), then a fresh notice
- * (its line for NOTICE_MS, amber for a warning: docs/PLAN.md §6ad), then a plan limit, then the work,
+ * (its line as long as the bubble shows it, amber for a warning: docs/PLAN.md §6ad), then a plan limit, then the work,
  * then an unseen warning's amber dot. Desktop control has its own pill and wins over all this.
  */
 
@@ -28,8 +29,8 @@ export interface PillState {
 
 /** A wait shows as the full pill this long, then shrinks to the dot. */
 export const WAIT_FULL_MS = 8_000;
-/** A notice's line stays this long. */
-export const NOTICE_MS = 6_000;
+/** A notice's line stays as long as in the app: 3 s, a warning or urgent one 10 s (lib/notices.ts). */
+const noticeMs = (n: PillNotice): number => shownMs(n.level);
 
 /** A notice for the pill: the newest one, and whether a warning still waits unseen. */
 export interface PillNotice {
@@ -102,7 +103,7 @@ export function pillState(i: PillInput): PillState | null {
     };
   }
   const n = i.notice;
-  if (n && i.now - n.at < NOTICE_MS)
+  if (n && i.now - n.at < noticeMs(n))
     return {
       ...base,
       mode: n.level === 'normal' ? 'notice' : 'waiting',
@@ -145,7 +146,7 @@ export const pillKey = (p: PillState | null) => (p ? JSON.stringify({ ...p, tabI
 /** When the pill must be worked out again without any event: a wait shrinking to the dot, a note ending. */
 export function nextChange(p: PillState | null, i: PillInput): number | null {
   // A notice's line ends first (it shows in the waiting look too, with no chat behind it).
-  if (i.notice && i.now - i.notice.at < NOTICE_MS) return i.notice.at + NOTICE_MS;
+  if (i.notice && i.now - i.notice.at < noticeMs(i.notice)) return i.notice.at + noticeMs(i.notice);
   if (p?.mode === 'waiting') {
     const tab = i.tabs.find((t) => t.id === p.tabId);
     return tab ? waitingSince(tab, i.approvals, i.now) + WAIT_FULL_MS : null;

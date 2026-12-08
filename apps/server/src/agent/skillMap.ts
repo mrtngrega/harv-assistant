@@ -21,7 +21,9 @@ export interface SkillUse {
 export const SKILL_MAP: SkillUse[] = [
   {
     name: 'research',
-    when: 'finding and comparing things to buy or choose (cars, phones, watches, parts, deals, prices, specs), checking facts or rules the user will act on, what could be wrong with a car, appliance or other physical thing from its symptoms, gathering what sources say about a topic',
+    // It sends a background helper that writes a report file. Mapped to every price or product lookup, it was announced
+    // and then dropped in each such chat (fuel prices, a car camera, scenic roads): those are searched in the chat.
+    when: 'a deep look into a topic big enough for a background helper and a written report (many sources, a comparison table to keep, "research X properly", "write it up"); not quick lookups, prices, a few products or a fact check: search those yourself in the chat',
   },
   {
     name: 'teach',

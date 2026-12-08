@@ -55,6 +55,19 @@ if (!reason && /\bsed\b/.test(command) && command.includes('\\') && /\bsed\b[^|;
     'sed that writes a file with backslashes in the command: Git Bash quoting changes them, so the file gets a different regex or path. Use the Edit tool (or a script written with Write).';
 }
 
+// node -e / python -c that writes a file, with a backslash in the command: the shell's quoting turns
+// "\n" into a real line break or eats it, and the file gets broken code (2026-12-05: a join('\n\n')
+// in manager.ts became a line break inside a string; CLAUDE.md had warned since November).
+if (
+  !reason &&
+  command.includes('\\') &&
+  /\b(node|tsx)\s+(-e|--eval)\b|\bpython3?\s+(-I\s+)?-c\b/.test(command) &&
+  /writeFileSync|writeFile\(|\.write\(|open\([^)]*['"]w/.test(command)
+) {
+  reason =
+    'An inline node -e / python -c script that writes a file has a backslash: shell quoting changes it on the way in, so the file gets different text. Use the Edit tool, or write the script with Write (scratchpad) and run it.';
+}
+
 if (reason) {
   process.stdout.write(
     JSON.stringify({

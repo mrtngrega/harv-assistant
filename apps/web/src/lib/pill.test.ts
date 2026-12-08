@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ApprovalRequest } from '@harv/shared';
 import type { Line, Tab } from './chatStore.ts';
-import { nextChange, NOTICE_MS, pillKey, pillState, WAIT_FULL_MS, type PillInput } from './pill.ts';
+import { shownMs } from './notices.ts';
+import { nextChange, pillKey, pillState, WAIT_FULL_MS, type PillInput } from './pill.ts';
 import { HELD_PREFIX } from './turns.ts';
 
 const line = (kind: Line['kind'], text: string, at: number) => ({ id: `${kind}${at}`, kind, text, at }) as Line;
@@ -64,12 +65,13 @@ describe('Harv’s face on the desktop (pass C, C2)', () => {
     expect(nextChange(asleep, input({ paused: true, pausedUntil: until }))).toBe(now + 40_000 + 50);
   });
 
-  it("says a notice's line for a few seconds, then nothing for a normal one (docs/PLAN.md §6ad)", () => {
+  it("says a notice's line for 3 s, then nothing for a normal one (docs/PLAN.md §6ad)", () => {
+    expect([shownMs('normal'), shownMs('warning'), shownMs('urgent')]).toEqual([3000, 10_000, 10_000]);
     const notice = { line: 'replied in A', level: 'normal' as const, at: now - 1_000, tabId: 'a', more: 0 };
     const p = pillState(input({ tabs: [tab('a')], notice }));
     expect(p).toMatchObject({ mode: 'notice', text: 'replied in A', tabId: 'a' });
-    expect(nextChange(p, input({ notice }))).toBe(notice.at + NOTICE_MS);
-    expect(pillState(input({ tabs: [tab('a')], notice, now: notice.at + NOTICE_MS }))).toBeNull();
+    expect(nextChange(p, input({ notice }))).toBe(notice.at + shownMs(notice.level));
+    expect(pillState(input({ tabs: [tab('a')], notice, now: notice.at + shownMs(notice.level) }))).toBeNull();
   });
 
   it('says a warning in amber, over the work, then keeps an amber dot until it is seen', () => {
@@ -78,8 +80,8 @@ describe('Harv’s face on the desktop (pass C, C2)', () => {
     const said = pillState(input({ tabs: busy, notice, unseenWarning: true }));
     expect(said).toMatchObject({ mode: 'waiting', text: notice.line, more: 2 });
     // Worked out again when the line ends, though no chat waits behind it.
-    expect(nextChange(said, input({ tabs: busy, notice, unseenWarning: true }))).toBe(notice.at + NOTICE_MS);
-    const later = notice.at + NOTICE_MS;
+    expect(nextChange(said, input({ tabs: busy, notice, unseenWarning: true }))).toBe(notice.at + shownMs(notice.level));
+    const later = notice.at + shownMs(notice.level);
     // The work shows again once the line is over; with nothing running, the dot.
     expect(pillState(input({ tabs: busy, notice, unseenWarning: true, now: later }))?.mode).toBe('work');
     expect(pillState(input({ tabs: [tab('a')], notice, unseenWarning: true, now: later }))).toMatchObject({ mode: 'dot' });

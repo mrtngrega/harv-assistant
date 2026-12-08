@@ -7,6 +7,9 @@ import { Icon } from './tools/explorer/icons.tsx';
 const DAY = 86_400_000;
 /** The marker column at the start of every row (2026-11-10: titles started at three different edges). */
 const MARK = 'flex w-3 flex-none items-center justify-center';
+/** The Projects and Pinned headers: accent caps with a rule after them, so they stand out; the day groups stay plain (the user, 2026-12-05). */
+const SECTION =
+  'flex items-center gap-2 px-2 pt-2 pb-1 text-[10.5px] font-semibold tracking-[1.5px] text-accent uppercase after:order-1 after:h-px after:flex-1 after:bg-accent/25';
 
 /** Today / Yesterday / This week / Older, by the chat's last activity. */
 function groupByDay(items: HistoryItem[], now = new Date()): { label: string; items: HistoryItem[] }[] {
@@ -188,27 +191,27 @@ export function HistorySidebar() {
         className="min-h-9 rounded-[9px] border border-line bg-black/20 px-2.5 text-xs outline-none placeholder:text-faint focus:border-accent/60"
       />
       <div className="-mx-1 flex flex-col gap-2 overflow-y-auto px-1">
-        {pinned.length > 0 && (
-          <div className="flex flex-col gap-0.5">
-            <div className="px-2 pt-1 pb-0.5 text-[11px] text-muted">Pinned</div>
-            {pinned.map((item) => (
-              <HistoryRow key={item.id} item={item} active={item.id === activeId} pinned />
-            ))}
-          </div>
-        )}
         {shownProjects.length > 0 && (
           <div className="flex flex-col gap-0.5">
             <button
               type="button"
               onClick={() => updateSettings({ projectsFolded: !projectsFolded })}
               aria-expanded={showProjects}
-              className="flex cursor-pointer items-center justify-between rounded-lg px-2 pt-1 pb-0.5 text-[11px] text-muted hover:bg-white/5"
+              className={`${SECTION} cursor-pointer rounded-lg hover:bg-white/5`}
             >
               <span>Projects{showProjects ? '' : ` (${shownProjects.length})`}</span>
-              <Icon name="chevron" size={12} className={showProjects ? '' : '-rotate-90'} />
+              <Icon name="chevron" size={12} className={`order-2 ${showProjects ? '' : '-rotate-90'}`} />
             </button>
             {showProjects &&
               shownProjects.map((p) => <ProjectRow key={p.id} project={p} latest={latest.get(p.id)} active={p.id === activeProject} />)}
+          </div>
+        )}
+        {pinned.length > 0 && (
+          <div className="flex flex-col gap-0.5">
+            <div className={SECTION}>Pinned</div>
+            {pinned.map((item) => (
+              <HistoryRow key={item.id} item={item} active={item.id === activeId} pinned />
+            ))}
           </div>
         )}
         {groups.length === 0

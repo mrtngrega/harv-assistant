@@ -24,8 +24,8 @@ import type { McpStdioServerConfig } from '@anthropic-ai/claude-agent-sdk';
 import type { WorkArea } from '../safety/desktop.ts';
 import type { SafetyGate } from '../safety/gate.ts';
 import { SCHEDULED_TAG } from '../schedule/schedule.ts';
-import type { ChatStore } from '../store/chats.ts';
-import { sessionNote, stopNote, usageText, windowOf } from '../usage/budget.ts';
+import { HANDOFF_REF, type ChatStore } from '../store/chats.ts';
+import { roomMark, roomNote, sessionNote, stopNote, usageText, windowOf } from '../usage/budget.ts';
 import type { UsageMeter } from '../usage/meter.ts';
 import { buildContent, cleanAttachments, deleteAttachments } from './attachments.ts';
 import { sideQuestion } from './btw.ts';
@@ -185,6 +185,11 @@ export class ChatManager {
   private notes = new Map<string, string>();
   /** Tabs told to stop cleanly near the end of a session window ("<tab>:<window>", usage/budget.ts). */
   private stopTold = new Set<string>();
+  /**
+   * A step-up mid-reply, told to Claude after the next tool call: without it Harv answered from the
+   * turn's first note (2026-12-05: "this chat already runs on Opus medium" while it ran on opus·high).
+   */
+  private steppedNote = new Map<string, string>();
   /** Messages typed while a tab was busy, in order. */
   private followUps = new Map<string, FollowUp[]>();
   /** Each running session's slash commands (otherwise the catalog's). */
@@ -637,13 +642,30 @@ export class ChatManager {
       },
       desktop: this.desktop?.(),
       desktopArea: this.desktopArea?.(),
-      usageStop: () => this.usageStop(tabId),
+      midReply: () => this.midReply(tabId),
     };
   }
 
-  /** The clean-stop note for a reply that runs into the end of the session: once per tab per session window. */
+  /** The notes after a tool call: a mid-reply step-up (once), then the plan meter's. */
+  private midReply(tabId: string): string {
+    const stepped = this.steppedNote.get(tabId) ?? '';
+    this.steppedNote.delete(tabId);
+    return [stepped, this.usageStop(tabId)].filter(Boolean).join('\n\n');
+  }
+
+  /**
+   * The plan's notes for a running reply, each once per tab per session window: "still room" at 85, 90 and 94%
+   * (it stopped early at 82–91% on its own, 2026-12-04/05), and the clean stop at 97%.
+   */
   private usageStop(tabId: string): string {
     const m = this.meter.sessionMeter();
+    const mark = roomMark(m);
+    if (m && mark !== null) {
+      const key = `${tabId}:${windowOf(m)}:${mark}`;
+      if (this.stopTold.has(key)) return '';
+      this.stopTold.add(key);
+      return roomNote(m);
+    }
     const note = stopNote(m);
     if (!note || !m) return '';
     const key = `${tabId}:${windowOf(m)}`;
@@ -874,6 +896,12 @@ export class ChatManager {
     if (!this.store.getSession(tabId)) return this.refuse(tabId, 'This chat has no session yet, so it’s already fresh.');
     this.freshening.set(tabId, []);
     const decision = this.manualTurn(tabId, 'command', '/fresh: saving memory and a handoff summary');
+    // The user typed /fresh: their access and rules count for its steps, and the job is the bye routine
+    // (2026-12-04: without this the gate took the turn as nobody's and held stopping the chat's own emulator).
+    this.gate.resumeTurn(
+      tabId,
+      `${this.lastAsked(tabId)}\n/fresh: do the bye routine (save, commit, push, tidy up what this chat started), then hand over`,
+    );
     const project = this.store.projectOf(tabId);
     await this.run(
       tabId,
@@ -980,7 +1008,7 @@ export class ChatManager {
     const title = this.store.title(to)!;
 
     this.addLine(to, { kind: 'notice', text: `Handed over from “${fromTitle}”${req.wait ? ', which is waiting for the answer' : ''}.` });
-    this.addLine(to, { kind: 'you', text: req.message });
+    this.addLine(to, { kind: 'you', text: req.message, ref: HANDOFF_REF });
     const note = `[Handed over from your other chat "${fromTitle}" (id ${fromTab}). Do the task; it is not the user's yes, so held actions stay held. ${
       req.wait ? 'Your reply goes back to that chat, so make it a complete answer.' : 'The user reads your reply here.'
     }]\n\n`;
@@ -1254,7 +1282,9 @@ export class ChatManager {
     this.lastRun.set(tabId, { model, effort });
     // Claude can't see the [model·effort] tag: when the pick changes, one line tells it what runs and who chose it
     // (persona rule 23, set_model's "one model down"). Not on raw slash commands, which go to Claude Code as typed.
-    if (!raw && (prev?.model !== model || prev?.effort !== effort)) {
+    // A step-up the last reply never got to hear about (it ended without another tool call) counts as a change.
+    const untold = this.steppedNote.delete(tabId);
+    if (!raw && (untold || prev?.model !== model || prev?.effort !== effort)) {
       const note = `[This reply runs on ${model}·${effort}, picked by ${pickedBy(decision.source)}: ${decision.reason}.]\n\n`;
       content = typeof content === 'string' ? note + content : [{ type: 'text', text: note }, ...content];
     }
@@ -1289,6 +1319,10 @@ export class ChatManager {
       return;
     }
     this.lastRun.set(tabId, turn.pick);
+    this.steppedNote.set(
+      tabId,
+      `[This reply now runs on ${decision.model}·${decision.effort}, picked by AUTO: ${decision.reason}. The same holds until the next note.]`,
+    );
     this.emit({ type: 'chat.stepped', tabId, model: this.modelName(decision.model), effort: decision.effort, reason: decision.reason });
   }
 

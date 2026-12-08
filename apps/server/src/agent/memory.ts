@@ -361,7 +361,11 @@ export function remember(
 ): string {
   const slug = toSlug(name);
   if (!slug) throw new Error('The memory needs a name with letters or digits.');
-  if (content.length > MAX_CHARS) throw new Error(`Keep a memory under ${MAX_CHARS} characters.`);
+  // The bare "keep it under" made Harv squeeze a note until it fit and lose facts (claude-plan, 2026-12-04/05).
+  if (content.length > MAX_CHARS)
+    throw new Error(
+      `Not saved: this note has ${content.length} characters, over the ${MAX_CHARS} a note holds. Don't cut facts to make it fit: split it into notes by topic (a log, a list, a separate thing), or drop only what another note already says, then save again.`,
+    );
   mkdirSync(dir, { recursive: true });
   const path = join(dir, `${slug}.md`);
   // A header given in the text wins; an update that leaves the header out keeps the note's old one.

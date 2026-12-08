@@ -753,6 +753,20 @@ describe('/fresh', () => {
     next.finish();
   });
 
+  it('runs the /fresh turn as the user’s own, so their access and rules apply to its steps (2026-12-04)', async () => {
+    const { chats } = setup();
+    await chats.send('h', 'test the radio app on the emulator', 'sonnet', 'high');
+    const old = FakeSession.all.get('h')!;
+    old.hooks.onSessionId('session-h');
+    old.finish();
+    await settle();
+    const gate = (chats as unknown as { gate: { unattended(tab: string): boolean } }).gate;
+    expect(gate.unattended('h')).toBe(true); // between turns nobody is asking
+    await chats.send('h', '/fresh', 'sonnet', 'medium');
+    expect(gate.unattended('h')).toBe(false);
+    old.finish();
+  });
+
   it('says a chat without a session is already fresh', async () => {
     const { chats, notices } = setup();
     await chats.send('g', '/fresh', 'sonnet', 'medium');
@@ -948,6 +962,12 @@ describe('AUTO steps up a struggling reply (2026-10-29)', () => {
     const stepped = sent.filter((m) => m.type === 'chat.stepped');
     expect(stepped).toHaveLength(1);
     expect(stepped[0]!.type === 'chat.stepped' && stepped[0]!.reason).toMatch(/^↑ stepped up from .+: the tests failed$/);
+    // Harv hears it after his next tool call, once (2026-12-05: he told the user the old model).
+    const midReply = (s.mode as { midReply?: () => string }).midReply!;
+    expect(midReply()).toBe(
+      `[This reply now runs on ${s.retuned[0]!.model}·${s.retuned[0]!.effort}, picked by AUTO: ${stepped[0]!.type === 'chat.stepped' && stepped[0]!.reason}. The same holds until the next note.]`,
+    );
+    expect(midReply()).toBe('');
     s.hooks.onStruggle!('2 tool calls failed in a row');
     s.hooks.onStruggle!('the tests failed');
     await settle();

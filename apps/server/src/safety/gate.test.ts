@@ -1158,6 +1158,33 @@ describe("working on the user's own other computer (the Windows debloat chat, 20
     expect(handed[0]).toBe('[Handed over] stop the emulator');
     expect(handed[3]).toBe(false);
   });
+
+  // 2026-12-08: "delete the backup once it all works" was typed on the notebook the day before; the PC's
+  // Harv had restarted since, so its gate knew only "it works" and held the delete.
+  it('reads the job from the saved chat: after a restart and from the other computer', async () => {
+    const { askedOutright } = await import('./judge.ts');
+    vi.mocked(askedOutright).mockClear();
+    const saved = ['tag them, back them up first and delete the backup once it all works', 'it works, all for now'];
+    const gate = new SafetyGate(new ActionStore(':memory:'), {
+      broadcast: () => {},
+      notice: () => {},
+      onChange: () => {},
+      userMessages: (tab, limit) => (tab === 's' ? saved.slice(-limit) : []),
+    });
+    await gate.setTurn('s', 'it works, all for now');
+    await gate.preToolUse('s', 'Bash', { command: 'pkill -f "tools/unit-slim.sh"' }, 's1', signal());
+    const call = vi.mocked(askedOutright).mock.calls.at(-1)!;
+    expect(call[0]).toBe(saved.join('\n---\n'));
+    expect(call[3]).toBe(true);
+    // Words of access typed before the restart can be quoted too.
+    expect(
+      gate.allow('s', { kinds: ['all'], where: 'this computer', always: false, words: 'delete the backup once it all works' }),
+    ).toMatch(/^Done/);
+    // A chat with no saved messages falls back to what this gate heard.
+    await gate.setTurn('t', 'stop the unit-slim run');
+    await gate.preToolUse('t', 'Bash', { command: 'pkill -f "tools/unit-slim.sh"' }, 't1', signal());
+    expect(vi.mocked(askedOutright).mock.calls.at(-1)![0]).toBe('stop the unit-slim run');
+  });
 });
 
 // The user's word lifts held steps (the user, 2026-12-01): for the whole chat, or for good with "always".
@@ -1265,6 +1292,20 @@ describe('access the user gives (allow / disallow)', () => {
     expect(await run(gate, kill, 'p1', 'photo2')).not.toBe('deny');
     await gate.setTurn('plain', 'go on');
     expect(await run(gate, kill, 'p2', 'plain')).toBe('deny');
+  });
+
+  // Replayed from a project chat, 2026-12-04: /fresh stopping its own emulator was held despite the rule.
+  it('a /fresh turn (no new message) keeps the chat’s project rule', async () => {
+    const { store } = setup();
+    const gate = new SafetyGate(store, { broadcast: () => {}, notice: () => {}, onChange: () => {}, projectName: () => 'garden_app' });
+    const words = 'you can to whatever you need';
+    await gate.setTurn('radio', words);
+    gate.allow('radio', { kinds: ['all'], where: 'this project', always: false, words });
+    gate.turnEnded('radio');
+    gate.resumeTurn('radio', 'do 1 and 2\n/fresh: do the bye routine');
+    const stopEmu =
+      'adb -s emulator-5554 emu kill >/dev/null 2>&1; sleep 3; pkill -f "qemu.*carradio" ; sleep 1; pgrep -f "emulator.*carradio\\|qemu.*carradio" >/dev/null && echo still || echo emu-off; cd /home/user/Code/garden_app && sed -n 3,12p docs/car-test-plan.md | cut -c1-200';
+    expect(await run(gate, stopEmu, 'f1', 'radio')).not.toBe('deny');
   });
 
   it('a lasting rule counts in every chat; disallow takes it back', async () => {

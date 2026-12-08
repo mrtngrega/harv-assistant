@@ -10,8 +10,8 @@ describe('the task strip', () => {
     expect(stillShown(task('running'), 10 ** 9)).toBe(true);
     expect(stillShown(task('completed', 1000), 1000 + SHOWN_MS.completed - 1)).toBe(true);
     expect(stillShown(task('completed', 1000), 1000 + SHOWN_MS.completed)).toBe(false);
-    expect(stillShown(task('stopped', 1000), 1000 + 61_000)).toBe(false);
-    expect(stillShown(task('failed', 1000), 1000 + 61_000)).toBe(true);
+    expect(stillShown(task('stopped', 1000), 1000 + 16_000)).toBe(false);
+    expect(stillShown(task('failed', 1000), 1000 + 16_000)).toBe(true);
     expect(stillShown(task('failed', 1000), 1000 + SHOWN_MS.failed)).toBe(false);
   });
 });
