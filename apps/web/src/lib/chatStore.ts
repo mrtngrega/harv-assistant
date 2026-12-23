@@ -16,7 +16,7 @@ import type {
   UiState,
 } from '@harv/shared';
 import { isTauri } from '@tauri-apps/api/core';
-import { incognitoId, isIncognito, newChatTask, terminalId } from '@harv/shared';
+import { incognitoId, isIncognito, newChatTask, claudeTerminalId, terminalId } from '@harv/shared';
 import { createStore } from './createStore.ts';
 import { addAttachment, dropDrafts, replaceDrafts, setDraftText } from './drafts.ts';
 import { onServerMessage, sendMessage } from './socket.ts';
@@ -118,7 +118,7 @@ const blankTab = (incognito = false): Tab => ({
  * A tab's shown name: an empty chat with a tool open is named after it, "Files", "Browser" or "Terminal"
  * (the user's wish, 2026-11-13); its first message names it for real.
  */
-const TOOL_TITLES: Record<ToolKind, string> = { files: 'Files', browser: 'Browser', terminal: 'Terminal' };
+const TOOL_TITLES: Record<ToolKind, string> = { files: 'Files', browser: 'Browser', terminal: 'Terminal', claude: 'Claude Code' };
 export function tabTitle(t: Pick<Tab, 'title' | 'lines'>, view: ChatView | undefined, tools: ToolKind[] | undefined): string {
   if (t.title !== 'New chat' || t.lines.length) return t.title;
   const tool = view && view !== 'chat' ? view : tools?.at(-1);
@@ -168,6 +168,8 @@ store.subscribe(() => {
 });
 
 export const useChat = store.use;
+/** Only part of the chat state: re-renders when that part changes (not on every streamed word). */
+export const useChatSelect = store.useSelect;
 export const getChatState = store.get;
 
 export interface HistoryState {
@@ -314,7 +316,39 @@ function withCurrent(tab: Tab, update: (text: string) => string): Tab {
 /** A turn begins: the status line's clock starts (a turn already running keeps its own). */
 const turnStart = (t: Tab): Partial<Tab> => (t.busy && t.startedAt ? {} : { startedAt: Date.now(), outTokens: 0, activity: undefined });
 
+/**
+ * Streamed reply text, gathered per chat and written to the store at most every TEXT_FRAME_MS (the speed
+ * round, 2026-12-13: each word was its own store change, and the chat panel, status line and tab bar
+ * re-rendered for every one). Any other message for a chat writes its gathered text first, so the order
+ * of text, tools and the end of the reply never changes.
+ */
+const TEXT_FRAME_MS = 33;
+const gathered = new Map<string, string>();
+let textTimer: ReturnType<typeof setTimeout> | undefined;
+
+function writeText(tabId?: string): void {
+  const ids = tabId === undefined ? [...gathered.keys()] : gathered.has(tabId) ? [tabId] : [];
+  for (const id of ids) {
+    const text = gathered.get(id)!;
+    gathered.delete(id);
+    updateTab(id, (t) => ({ ...withCurrent(t, (old) => old + text), activity: undefined }));
+  }
+  if (!gathered.size && textTimer !== undefined) {
+    clearTimeout(textTimer);
+    textTimer = undefined;
+  }
+}
+
 export function applyChatEvent(msg: ChatServerMessage): void {
+  if (msg.type === 'chat.delta') {
+    gathered.set(msg.tabId, (gathered.get(msg.tabId) ?? '') + msg.text);
+    textTimer ??= setTimeout(() => {
+      textTimer = undefined;
+      writeText();
+    }, TEXT_FRAME_MS);
+    return;
+  }
+  if (gathered.size) writeText('tabId' in msg && typeof msg.tabId === 'string' ? msg.tabId : undefined);
   switch (msg.type) {
     case 'chat.pick': {
       savePick(msg.tabId, { model: msg.model, effort: msg.effort });
@@ -353,14 +387,14 @@ export function applyChatEvent(msg: ChatServerMessage): void {
       }));
       break;
     }
-    case 'chat.delta':
-      updateTab(msg.tabId, (t) => ({ ...withCurrent(t, (text) => text + msg.text), activity: undefined }));
-      break;
     case 'chat.progress':
       updateTab(msg.tabId, (t) => ({ ...t, outTokens: msg.outputTokens }));
       break;
     case 'chat.assistant':
       updateTab(msg.tabId, (t) => withCurrent(t, () => msg.text));
+      break;
+    case 'chat.retract':
+      updateTab(msg.tabId, (t) => (t.currentId ? withCurrent(t, () => '') : t));
       break;
     case 'chat.thinking':
       // Before the reply it led to: in front of the waiting (still empty) reply line, if there is one.
@@ -437,6 +471,12 @@ export function applyChatEvent(msg: ChatServerMessage): void {
     case 'chat.queued':
       updateTab(msg.tabId, (t) => ({ ...t, queued: msg.items }));
       break;
+    case 'chat.tookBack': {
+      const item = takingBack.get(msg.id);
+      takingBack.delete(msg.id);
+      if (item && msg.ok) toDraft(msg.tabId, item);
+      break;
+    }
     case 'chat.commands':
       updateTab(msg.tabId, (t) => ({ ...t, commands: msg.commands }));
       break;
@@ -581,22 +621,34 @@ onServerMessage((msg) => {
     }
     chat.setView(msg.tabId, 'terminal');
     if (s.activeId === msg.from) chat.setActive(msg.tabId);
+  } else if (msg.type === 'claude.show') {
+    // In the chat it was asked in (the user, 2026-12-19), without pulling them off another one.
+    if (store.get().tabs.some((t) => t.id === msg.tabId)) chat.setView(msg.tabId, 'claude');
   } else if (msg.type === 'browser.show') {
-    // Harv opens a page: the browser comes up in a tab of its own, never over the asking chat (the user's
-    // wish, 2026-11-16): a tab already showing it, else a new one next to that chat. Only the app has the
-    // browser, so the phone (another window of the same Harv) does nothing, or both would make a tab.
+    // Harv opens a page: the browser gets a tab of its own, never over the asking chat (the user's wish,
+    // 2026-11-16): a tab already showing it, else a new one next to that chat. It takes the screen only when
+    // the user has to see it (`front`): every page a helper opened pulled them off what they were doing
+    // (2026-12-13). Only the app has the browser.
     if (!isTauri()) return;
     const s = store.get();
     const shown = s.tabs.find((t) => s.views[t.id] === 'browser');
-    if (shown) chat.setActive(shown.id);
-    else {
-      const id = chat.newTab('browser');
+    if (!shown) {
+      const id = chat.newTab('browser', false, msg.front !== true);
       if (s.tabs.some((t) => t.id === msg.tabId)) chat.moveTab(id, msg.tabId, true);
-    }
+    } else if (msg.front) chat.setActive(shown.id);
   } else if (msg.type.startsWith('chat.') || msg.type === 'history') {
     applyChatEvent(msg as ChatServerMessage);
   }
 });
+
+/** Queued messages asked back from Claude to edit, until the server answers (chat.tookBack). */
+const takingBack = new Map<string, QueuedMessage>();
+
+/** A queued message's text and files back in the input. */
+function toDraft(tabId: string, item: QueuedMessage) {
+  setDraftText(tabId, item.text);
+  for (const file of item.attachments ?? []) addAttachment(tabId, file);
+}
 
 /** Folders a chat's terminal should start in (from the explorer's "Open in Terminal"). */
 export const terminalStart = new Map<string, string>();
@@ -639,12 +691,12 @@ export const chat = {
   },
 
   /** Opens a new chat (optionally straight into one of its tools) and returns its id. */
-  newTab(view: ChatView = 'chat', incognito = false): string {
+  newTab(view: ChatView = 'chat', incognito = false, behind = false): string {
     const tab = blankTab(incognito);
     store.set((s) => ({
       ...s,
       tabs: [...s.tabs, tab],
-      activeId: tab.id,
+      activeId: behind ? s.activeId : tab.id,
       ...(view !== 'chat' ? { views: { ...s.views, [tab.id]: view }, tools: { ...s.tools, [tab.id]: [view] } } : {}),
     }));
     return tab.id;
@@ -686,6 +738,7 @@ export const chat = {
   /** Closes one of a chat's tools; the chat goes back to its log. */
   closeTool(tabId: string, kind: ToolKind) {
     if (kind === 'terminal') sendMessage({ type: 'term.close', id: terminalId(tabId) });
+    if (kind === 'claude') sendMessage({ type: 'term.close', id: claudeTerminalId(tabId) });
     store.set((s) => ({
       ...s,
       tools: { ...s.tools, [tabId]: (s.tools[tabId] ?? []).filter((k) => k !== kind) },
@@ -831,6 +884,8 @@ export const chat = {
   /** Drops a queued message before it runs. */
   unqueue(tabId: string, id: string) {
     sendMessage({ type: 'chat.unqueue', tabId, id });
+    // One already with Claude leaves the list once the server has it back.
+    if (store.get().tabs.some((t) => t.id === tabId && t.queued?.some((q) => q.id === id && q.handed))) return;
     updateTab(tabId, (t) => ({ ...t, queued: t.queued?.filter((q) => q.id !== id) }));
   },
 
@@ -843,11 +898,11 @@ export const chat = {
       .get()
       .tabs.find((t) => t.id === tabId)
       ?.queued?.find((q) => q.id === id);
-    // One already handed to Claude can't come back (it goes in at the reply's next step).
-    if (!item || item.handed) return;
+    if (!item) return;
+    // One already with Claude goes into the draft only when it came back (chat.tookBack): it may just be read.
+    if (item.handed) takingBack.set(id, item);
     chat.unqueue(tabId, id);
-    setDraftText(tabId, item.text);
-    for (const file of item.attachments ?? []) addAttachment(tabId, file);
+    if (!item.handed) toDraft(tabId, item);
   },
 
   /** Runs a queued message now: the current reply stops. */

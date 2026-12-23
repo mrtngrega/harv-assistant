@@ -3,7 +3,7 @@ import { memoryIndex } from '../agent/memory.ts';
 import { skillsFor, type SkillUse } from '../agent/skillMap.ts';
 import type { CostGuide, RouteStore } from '../store/routes.ts';
 import { classify as haikuClassify, type MemoryUse } from './classifier.ts';
-import { asksForWork, instantRules, isAgreement, isFollowUp, parseOverride, saysStillWrong } from './rules.ts';
+import { asksForWork, FOLLOWUP_WINDOW_MS, instantRules, isAgreement, isFollowUp, parseOverride, saysStillWrong } from './rules.ts';
 import { atLeast, pickFor, stepUp, STRUGGLE_CEILING, struggleStep, tag, type Classification, type Pick } from './table.ts';
 
 type Classify = (
@@ -25,7 +25,15 @@ interface TabState {
   ranAt?: number;
   /** "Still wrong" messages in a row for the current task, and when the last message came (the three-approaches note). */
   wrong?: { n: number; at: number };
+  /** The last message the classifier read, and what it said: the same text again is read the same way. */
+  asked?: { text: string; c: Classification; at: number };
 }
+
+/**
+ * The same message again (a repeating scheduled check sends the very same words every run) keeps its
+ * classification this long, no Haiku call: each run cost ~3 s and a call (the speed round, 2026-12-13).
+ */
+export const REPEAT_MS = 24 * 60 * 60 * 1000;
 
 /** In front of the turn after the user's third "still wrong" (brief: three truly different approaches, then stop and show). */
 export const THREE_TRIES_NOTE =
@@ -102,8 +110,27 @@ export class Router {
 
   private state(tabId: string): TabState {
     let s = this.tabs.get(tabId);
-    if (!s) this.tabs.set(tabId, (s = {}));
+    if (!s) this.tabs.set(tabId, (s = this.restored(tabId)));
     return s;
+  }
+
+  /**
+   * A chat seen for the first time since Harv started: its last task from the log, if that's recent, so a
+   * follow-up right after a restart keeps it (it went to the classifier again; the speed round, 2026-12-13).
+   */
+  private restored(tabId: string): TabState {
+    const row = this.log.lastTask?.(tabId);
+    if (!row || Date.now() - row.at > FOLLOWUP_WINDOW_MS) return {};
+    const c: Classification | undefined =
+      row.category && row.difficulty
+        ? {
+            category: row.category,
+            difficulty: row.difficulty as Classification['difficulty'],
+            stakes: row.stakes === 'high' || row.stakes === 'low' ? row.stakes : 'normal',
+            ambiguous: false,
+          }
+        : undefined;
+    return { task: { pick: { model: row.model as Pick['model'], effort: row.effort }, why: row.reason, at: row.at, ...(c ? { c } : {}) } };
   }
 
   /**
@@ -155,8 +182,11 @@ export class Router {
       ...(fresh?.summary ? { summary: fresh.summary } : {}),
       // A new task that fits a skill: Harv is told to load it (agent/skillMap.ts); follow-ups keep going in it.
       ...(fresh?.skill ? { skill: fresh.skill } : {}),
-      // The memory notes it touches: their full text joins the turn (agent/memory.ts; once per session).
-      ...(fresh?.memories ? { memories: fresh.memories } : {}),
+      // The memory notes it touches: their full text joins the turn (agent/memory.ts; once per session). An
+      // empty list says none is about it: the classifier read the message, or it is a follow-up, whose topic is
+      // the chat's (a word match there sent "how do i turn off my hud" in a chat about a game to the car's note).
+      // Left out: nobody looked, and a word match may hint.
+      ...(fresh || auto.source === 'followup' ? { memories: fresh?.memories ?? [] } : {}),
     };
   }
 
@@ -207,7 +237,11 @@ export class Router {
       const pick = rule ? atLeast(SPOKEN_PICK, rule.pick) : SPOKEN_PICK;
       return { pick, source: 'rule', why: rule ? `spoken; at least ${tag(rule.pick)} for ${rule.why}` : 'spoken, answered quickly' };
     }
-    const c = await this.classify(text, files, ctx.recent ?? s.task?.why, title, ctx.summary, this.skills(!!ctx.project), this.memories());
+    const again = !files.length && s.asked?.text === text && Date.now() - s.asked.at < REPEAT_MS ? s.asked.c : null;
+    const c =
+      again ??
+      (await this.classify(text, files, ctx.recent ?? s.task?.why, title, ctx.summary, this.skills(!!ctx.project), this.memories()));
+    if (c && !again) s.asked = { text, c, at: Date.now() };
     if (!c) {
       const pick = rule ? atLeast(AUTO_FALLBACK, rule.pick) : AUTO_FALLBACK;
       return { pick, source: 'fallback', why: 'the classifier didn’t answer, so the default' };

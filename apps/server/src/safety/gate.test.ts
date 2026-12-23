@@ -111,6 +111,17 @@ describe('SafetyGate', () => {
     expect(store.get('t2')?.status).toBe('blocked');
   });
 
+  it('judges a shell command inside a skill like any other', async () => {
+    const { gate, store } = setup();
+    const run = (id: string, command: string) => gate.skillCommand('tab', 'probe', 'Bash', { command }, id, signal());
+    expect(decision(await run('s1', 'git status'))).toMatchObject({ hookEventName: 'PreSkillShellCommand', permissionDecision: 'allow' });
+    expect(store.get('s1')?.status).toBe('done');
+    // A hard stop, and a step that is held: neither runs while the skill loads.
+    expect(decision(await run('s2', 'cat ~/.ssh/id_ed25519'))?.permissionDecision).toBe('deny');
+    expect(decision(await run('s3', 'git push --force origin main'))?.permissionDecision).toBe('deny');
+    expect(gate.heldCount('tab')).toBe(1);
+  });
+
   it('backs up a yellow edit, and Undo restores it', async () => {
     const { gate, store, notices } = setup();
     const file = join(userDir, 'doc.txt');
@@ -636,6 +647,29 @@ describe('desktop control on one monitor', () => {
     expect(pins).toEqual([[2560, 147, 4480, 1227], null]);
   });
 
+  it("watches the windows a shell command starts, so they go onto Harv's monitor (report note, 2026-12-08)", async () => {
+    writeSettings({ askRisky: false });
+    const watched: unknown[] = [];
+    const gate = new SafetyGate(new ActionStore(':memory:'), {
+      broadcast: () => {},
+      notice: () => {},
+      onChange: () => {},
+      desktopArea: () => area,
+      desktopWatch: async (a) => void watched.push(a.region),
+    });
+    gate.setTurn('tab', 'open the photos app');
+    const run = (command: string, id: string, tool = 'PowerShell') => gate.preToolUse('tab', tool, { command }, id, signal());
+    // The real commands from a real chat.
+    expect(decision(await run('Start-Process "ms-photos:"', 'w1'))?.permissionDecision).toBe('allow');
+    await run('Start-Process explorer.exe "shell:AppsFolder\\Microsoft.Windows.Photos_8wekyb3d8bbwe!App"; Start-Sleep 4', 'w2');
+    await run('Get-ChildItem D:\\Photos | Measure-Object', 'w3');
+    expect(watched).toHaveLength(2);
+    // The message names another monitor: the window stays where it opens.
+    gate.setTurn('tab', 'open notepad on the left monitor');
+    await run('Start-Process notepad', 'w4');
+    expect(watched).toHaveLength(2);
+  });
+
   it('tells the pill where Harv acts: the point, else the last one, else the middle of the work monitor', async () => {
     writeSettings({ askRisky: false });
     const { gate, sent } = setupOn();
@@ -789,6 +823,42 @@ describe('asked first, not blocked (the user’s rule, 2026-11-11: three hard st
     await gate.preToolUse('tab', 'PowerShell', { command: 'Stop-Service bits' }, 'b5', signal());
     gate.turnEnded('tab');
     expect(await gate.setTurn('tab', 'hmm, what does it do?')).toMatch(/Still held/);
+  });
+
+  it('a yes to something else grants nothing and drops what was held (a real chat, 2026-12-18)', async () => {
+    writeSettings({ askRisky: false });
+    const { judgeReply } = await import('./judge.ts');
+    const { gate } = setup();
+    await gate.setTurn('tab', 'make my PC faster');
+    await gate.preToolUse('tab', 'PowerShell', firewall, 'o1', signal());
+    gate.turnEnded('tab');
+    vi.mocked(judgeReply).mockResolvedValueOnce({ kind: 'other' });
+    expect(await gate.setTurn('tab', 'yes', true, 'Done. I can drop the labels too if you want.')).toMatch(
+      /answers something else you said/,
+    );
+    expect(gate.heldCount('tab')).toBe(0);
+    expect(decision(await gate.preToolUse('tab', 'PowerShell', firewall, 'o2', signal()))?.permissionDecision).toBe('deny');
+  });
+
+  it('a yes typed while Harv works answers the step held just then, not his last question (the review, 2026-12-19)', async () => {
+    writeSettings({ askRisky: false });
+    const { judgeReply } = await import('./judge.ts');
+    const { gate } = setup();
+    const dark = { text: 'The page is up. Want a dark version as well?', at: Date.now() - 60_000 };
+    await gate.setTurn('tab', 'make my PC faster', true, dark.text);
+    await gate.preToolUse('tab', 'PowerShell', firewall, 'm1', signal());
+    vi.mocked(judgeReply).mockClear();
+    gate.addToTurn('tab', 'yes', dark);
+    expect(vi.mocked(judgeReply).mock.calls[0]![2]).toBeUndefined();
+    expect(decision(await gate.preToolUse('tab', 'PowerShell', firewall, 'm2', signal()))?.permissionDecision).toBe('allow');
+    // Held before Harv's last line, and the yes is to that line: it keeps waiting, since no note reaches him now.
+    await gate.preToolUse('tab', 'PowerShell', { command: 'Stop-Service bits' }, 'm3', signal());
+    vi.mocked(judgeReply).mockResolvedValueOnce({ kind: 'other' });
+    gate.addToTurn('tab', 'yes', { text: dark.text, at: Date.now() + 1000 });
+    expect(decision(await gate.preToolUse('tab', 'PowerShell', { command: 'Stop-Service bits' }, 'm4', signal()))?.permissionDecision).toBe(
+      'deny',
+    );
+    expect(gate.heldCount('tab')).toBe(1);
   });
 
   it('still waits after a restart, but a yes given before it is gone (pass C, C12)', async () => {
@@ -1337,5 +1407,65 @@ describe('access the user gives (allow / disallow)', () => {
     expect(await run(gate, 'rm -rf ~', 'c2')).toBe('deny');
     expect(await run(gate, 'export ANTHROPIC_API_KEY=x', 'c3')).toBe('deny');
     expect(await run(gate, kill, 'c4')).not.toBe('deny');
+  });
+});
+
+// A real chat, 2026-12-13: the user's yes ended with Harv's short reply, so the helper's click was held again, three times.
+describe('a yes and access reach the helper that outlives the reply', () => {
+  beforeEach(() => writeSettings());
+  const cmd = { command: 'taskkill /IM notepad.exe /F' };
+  const call = (gate: InstanceType<typeof SafetyGate>, id: string) => gate.preToolUse('tab', 'PowerShell', cmd, id, signal(), true);
+  const start = (running: { on: boolean }) => {
+    const store = new ActionStore(':memory:');
+    return new SafetyGate(store, { broadcast: () => {}, notice: () => {}, onChange: () => {}, helpersRunning: () => running.on });
+  };
+
+  it('a yes waits for the helper, once, and ends when no helper runs', async () => {
+    const running = { on: true };
+    const gate = start(running);
+    await gate.setTurn('tab', 'look around');
+    gate.turnEnded('tab');
+    expect(decision(await call(gate, 'h1'))?.permissionDecision).toBe('deny');
+    await gate.setTurn('tab', 'yes');
+    gate.turnEnded('tab'); // "I passed it on" ends before the helper gets there.
+    expect(decision(await call(gate, 'h2'))?.permissionDecision).not.toBe('deny');
+    expect(decision(await call(gate, 'h3'))?.permissionDecision).toBe('deny');
+
+    await gate.setTurn('tab', 'yes');
+    running.on = false;
+    gate.turnEnded('tab');
+    expect(decision(await call(gate, 'h4'))?.permissionDecision).toBe('deny');
+  });
+
+  it('access given in the chat counts in the turn after the helper, never in a scheduled one', async () => {
+    const gate = start({ on: false });
+    await gate.setTurn('tab', 'do anything you need');
+    expect(gate.allow('tab', { kinds: ['all'], where: 'everywhere', always: false, words: 'do anything you need' })).not.toMatch(
+      /Not allowed/,
+    );
+    gate.turnEnded('tab');
+    expect(decision(await call(gate, 'a1'))?.permissionDecision).not.toBe('deny');
+    await gate.setTurn('tab', 'check the prices', true, undefined, true);
+    expect(decision(await call(gate, 'a2'))?.permissionDecision).toBe('deny');
+    gate.turnEnded('tab');
+    expect(decision(await call(gate, 'a3'))?.permissionDecision).toBe('deny');
+  });
+
+  it('a stop drops the yes, and logs what it cut off as stopped', async () => {
+    const store = new ActionStore(':memory:');
+    const gate = new SafetyGate(store, { broadcast: () => {}, notice: () => {}, onChange: () => {}, helpersRunning: () => true });
+    await gate.setTurn('tab', 'list it');
+    await gate.preToolUse('tab', 'PowerShell', { command: 'Get-ChildItem F:\\' }, 's1', signal());
+    gate.turnEnded('tab', true);
+    expect(store.get('s1')).toMatchObject({ status: 'failed', result: 'Stopped before it finished.' });
+  });
+
+  it("a helper's first call is not sent back to say first, and leaves that to Harv", async () => {
+    const { gate } = setup();
+    gate.sayFirst = true;
+    await gate.setTurn('tab', 'look around');
+    const read = { command: 'Get-Date' };
+    expect(decision(await gate.preToolUse('tab', 'PowerShell', read, 'f1', signal(), true))?.permissionDecision).not.toBe('deny');
+    expect(decision(await gate.preToolUse('tab', 'PowerShell', read, 'f2', signal()))?.permissionDecision).toBe('deny');
   });
 });

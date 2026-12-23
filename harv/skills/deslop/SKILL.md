@@ -27,7 +27,7 @@ The first three are the target; the rest only when they belong to one of them or
 1. **Test bloat** ([references/tests.md](references/tests.md)): near-identical tests added after each correction, tests of private helpers already covered through the public path, tests that check what their own setup put there, expected values computed by the code under test, weak checks (non-empty, type) next to a stronger one.
 2. **Verification theater** ([references/code.md](references/code.md#verification-theater)): checksums, receipts, manifests, validators and re-computations where the checker knows nothing the producer didn't.
 3. **Defensive and fallback bloat** ([references/code.md](references/code.md#fail-visible)): broad catches, catch-and-continue, "try the new way, else the old way", repeated validation inside trusted code, compatibility branches with no one left to be compatible with.
-4. Then: dead code, single-use helpers and one-implementation abstractions, options nobody sets, duplicate copies of the same logic, comments that only repeat the code, docs that describe what's no longer there, and tangles: circular imports, a file that imports from a dozen modules (a hub every change breaks), code that reaches through several objects (`order.customer().address().city()`; ideas from the Untangle skill, reviewed 2026-11-09).
+4. Then: dead code, single-use helpers and one-implementation abstractions, options nobody sets, duplicate copies of the same logic, comments that only repeat the code, docs that describe what's no longer there, and tangles: circular imports, a file that imports from a dozen modules (a hub every change breaks), code that reaches through several objects (`order.customer().address().city()`).
 
 ## 3. The evidence chain
 

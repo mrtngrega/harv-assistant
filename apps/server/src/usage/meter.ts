@@ -166,6 +166,8 @@ export class UsageMeter {
   /** Meters seen at least once since Harv started. Marks already passed at first sight stay silent. */
   private seen = new Set<string>();
   queued = 0;
+  /** The tokens used in a meter's window (usage/tokens.ts). */
+  tokensOf?: (m: PlanMeter) => number | undefined;
 
   constructor(
     private events: MeterEvents,
@@ -246,7 +248,7 @@ export class UsageMeter {
 
   snapshot(): PlanUsage {
     return {
-      meters: this.meters.map((m) => this.live(m)),
+      meters: this.meters.map((m) => ({ ...this.live(m), tokens: this.tokensOf?.(m) })),
       fetchedAt: this.fetchedAt,
       extraUsageOn: this.extraUsageOn,
       pausedUntil: this.pausedUntil,

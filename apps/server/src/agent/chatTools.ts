@@ -2,6 +2,7 @@ import { isIncognito } from '@harv/shared';
 import { existsSync, writeFileSync } from 'node:fs';
 import { createSdkMcpServer, tool } from '@anthropic-ai/claude-agent-sdk';
 import { PERMISSION_KINDS, type EffortLevel, type HistoryItem, type Permission, type Project, type StoredLine } from '@harv/shared';
+import type { JobPart } from '../usage/budget.ts';
 import { z } from 'zod';
 import type { ChatStore } from '../store/chats.ts';
 import type { ScheduleInput } from '../schedule/schedule.ts';
@@ -129,7 +130,7 @@ export interface ProjectTools {
 
 /** Harv's scheduler, as the chat tools see it (schedule/scheduler.ts). */
 export interface ScheduleTools {
-  add(tabId: string, title: string, prompt: string, input: ScheduleInput): string;
+  add(tabId: string, title: string, prompt: string, input: ScheduleInput, ownSession?: boolean): string;
   describe(): string;
   cancel(id: string): boolean;
 }
@@ -142,6 +143,9 @@ export interface TerminalTools {
   /** Shows the terminal in the dashboard, types the command and returns what it printed. */
   run(tabId: string, command: string, opts: { cwd?: string; interrupt?: boolean; waitMs?: number; chat?: string }): Promise<string>;
   read(tabId: string, lines: number, chat?: string): string;
+  /** The chat's Claude Code view (docs/PLAN.md §6ah): shown, with the user's task when they gave one, and read. */
+  openClaude?(tabId: string, task?: string): Promise<string>;
+  readClaude?(tabId: string): string;
 }
 
 /** An open chat tab, for finding another chat's terminal. */
@@ -188,7 +192,9 @@ export interface ModelTools {
   /** Plays every presence state in this chat on the user's screen, as a simulation. */
   demo?(tabId: string): string;
   /** The plan meters as text (session, weekly, reset times). */
-  usage?(): string;
+  usage?(job?: { parts: JobPart[]; model?: string }): string;
+  /** Names the chat the way the user's own rename does: AUTO keeps that name. */
+  rename?(tabId: string, title: string): string;
 }
 
 /** The user's access for the gate (safety/gate.ts `allow` / `disallow`), bound to this chat. */
@@ -281,13 +287,41 @@ export function harvServer(
                   ),
                 ]
               : []),
+            ...(models.rename
+              ? [
+                  tool(
+                    'rename_chat',
+                    'Rename this chat, the way the user does it on its tab: use it when they ask ("rename this chat to …", "call it …"). Keep their words exactly as they wrote them (spelling and case); AUTO never renames it after that.',
+                    { title: z.string().min(1).max(60).describe('The new name, exactly as the user gave it') },
+                    async ({ title }) => text(models.rename!(tabId, title)),
+                  ),
+                ]
+              : []),
             ...(models.usage
               ? [
                   tool(
                     'plan_usage',
-                    "The user's Claude plan usage right now: the 5-hour session and the weekly meters (all models, per model), each with its percent used and exact reset time, plus whether Harv is paused at a limit, and a cost guide (what one reply costs here on each model, in % of the session). Use it for any question about limits, usage or when something resets, and before you estimate what a task or plan will take. It costs no plan usage.",
-                    {},
-                    async () => text(models.usage!()),
+                    "The user's Claude plan usage right now: the 5-hour session and the weekly meters (all models, per model), each with its percent used and exact reset time, plus whether Harv is paused at a limit, and a cost guide (what ten steps of work and one reply cost here on each model, in % of the session, with your rules of thumb from earlier jobs). Use it for any question about limits, usage or when something resets, and before you estimate what a task or plan will take. For an estimate, give the job's parts in job and it works out the range from what such parts really took. It costs no plan usage.",
+                    {
+                      job: z
+                        .array(
+                          z.object({
+                            what: z.string().describe('The part, in a few words'),
+                            kind: z
+                              .enum(['small', 'piece', 'live'])
+                              .describe(
+                                'small: a small fix or change with its check. piece: one real piece of work (a dig for a cause, a patch, a new page or feature, a set of logs or tools). live: work with the user at a device, counted in rounds (try, find, fix, install, try again): a problem to solve there is one or two rounds, and its dig and fix are already in them, so never list those as pieces too.',
+                              ),
+                            count: z.number().optional().describe('How many of these (1 when left out)'),
+                          }),
+                        )
+                        .optional()
+                        .describe(
+                          "What the job is made of, each part once. The session's start and wrap-up are counted by themselves; docs belong to them.",
+                        ),
+                      model: z.string().optional().describe('The model it will run on, like "opus·medium" (that is the default)'),
+                    },
+                    async ({ job, model }) => text(models.usage!(job?.length ? { parts: job, ...(model ? { model } : {}) } : undefined)),
                   ),
                 ]
               : []),
@@ -458,8 +492,14 @@ export function harvServer(
                 every_minutes: z.number().optional().describe('Repeat every N minutes (at least 5)'),
                 daily_at: z.string().optional().describe('Repeat every day at HH:MM (24-hour, local)'),
                 weekdays: z.array(z.string()).optional().describe('With daily_at: only on these days (mon, tue, wed, thu, fri, sat, sun)'),
+                own_session: z
+                  .boolean()
+                  .optional()
+                  .describe(
+                    'Run each time as a short session of its own (the prompt plus its last 3 results, not this whole chat), its answer posted here. Leave out: on for every_minutes checks, off otherwise. Set true for any repeating task whose prompt says all it needs (a weekly backup, a daily check): a run inside a long chat re-reads all of it (~2–3% of a session each). false when a run needs this conversation.',
+                  ),
               },
-              async ({ title, prompt, ...when }) => text(schedules.add(tabId, title, prompt, when)),
+              async ({ title, prompt, own_session, ...when }) => text(schedules.add(tabId, title, prompt, when, own_session)),
             ),
             tool('list_scheduled', "List Harv's scheduled tasks on this device (id, name, when, next run, chat).", {}, async () =>
               text(schedules.describe()),
@@ -501,6 +541,29 @@ export function harvServer(
               },
               async ({ lines, chat }) => text(terminal.read(tabId, lines ?? 60, chat)),
             ),
+            ...(terminal.openClaude
+              ? [
+                  tool(
+                    'claude_code',
+                    'Show this chat\'s Claude Code view: the user\'s own Claude Code, running inside this chat in its folder (the project\'s in a project chat). Use it whenever they ask for Claude Code in any words, typed or spoken ("open Claude Code", "switch to Claude Code", "do this one in Claude Code", "prepni na Claude Code"). It knows you, them, your memory and this chat, and uses the 5-hour limit less than half as fast as your own replies, so for long project work you may suggest it once. task: what they want done there, in their words plus the facts from this chat it needs; only when they gave a task, and once. The user talks to it from there: never send it messages back and forth by yourself, never answer its questions, and don\'t do the same task here. After opening it, say so in one short line.',
+                    {
+                      task: z
+                        .string()
+                        .min(1)
+                        .max(8000)
+                        .optional()
+                        .describe("The user's task for Claude Code; leave out to only show the view"),
+                    },
+                    async ({ task }) => text(await terminal.openClaude!(tabId, task)),
+                  ),
+                  tool(
+                    'claude_code_read',
+                    "Read what was said in this chat's Claude Code view and what its screen shows now. What was said there since your last reply already comes with the user's next message; use this when they ask how it's going there, or for more of it.",
+                    {},
+                    async () => text(terminal.readClaude!(tabId)),
+                  ),
+                ]
+              : []),
           ]
         : []),
       ...(images
@@ -560,7 +623,7 @@ export function harvServer(
 /** Harv's browser (tools/harvBrowser.ts): one per computer, in the app, shared by every chat; the user watches it in its tab. */
 export interface BrowserTools {
   /** tabId: the chat asking, which then shows its Browser view. */
-  open(target: string, sameTab?: boolean, tabId?: string): Promise<string>;
+  open(target: string, sameTab?: boolean, tabId?: string, front?: boolean): Promise<string>;
   snapshot(): Promise<string>;
   click(ref: number): Promise<string>;
   type(ref: number, value: string, submit: boolean): Promise<string>;
@@ -570,7 +633,7 @@ export interface BrowserTools {
   back(): Promise<string>;
   close(): Promise<string>;
   tabs(): Promise<string>;
-  select(id: number, tabId?: string): Promise<string>;
+  select(id: number, tabId?: string, front?: boolean): Promise<string>;
 }
 
 /** A browser error as the tool's answer (the app closed, the page changed…). */
@@ -586,12 +649,13 @@ function browserTools(browser: BrowserTools, tabId: string) {
   return [
     tool(
       'browser_open',
-      'Open a web page, a local file (an HTML mockup, a PDF, a picture: give its full path) or a Google search in Harv\'s browser: the shared browser in the Harv app, with page tabs like any browser. It comes up in a Browser tab of its own next to this chat (never over the chat itself), so the user sees it. Opens a new page tab unless same_tab, and every tab stays open: the browser keeps the few most recent live and puts older ones to sleep (still in the tab strip, reloaded when picked), so open as many as the user wants to keep; browser_tabs lists them, browser_switch goes back to one. One call at a time: the browser shows one page to you, so never call browser tools in parallel. Returns the page read like browser_snapshot. Use it when the user asks to open, show or check something in the browser ("open them" = here, never the user\'s own browser via xdg-open/start unless they name it), or when you need a real page (one that needs scripts or a login the user made there); for plain reading WebFetch/WebSearch are cheaper.',
+      'Open a web page, a local file (an HTML mockup, a PDF, a picture: give its full path) or a Google search in Harv\'s browser: the shared browser in the Harv app, with page tabs like any browser. It sits in a Browser tab of its own next to this chat and stays behind what the user is looking at: set show only when they asked to see the page or must do something on it now (log in, a human check), never for your own reading. Opens a new page tab unless same_tab, and every tab stays open: the browser keeps the few most recent live and puts older ones to sleep (still in the tab strip, reloaded when picked), so open as many as the user wants to keep; browser_tabs lists them, browser_switch goes back to one. One call at a time: the browser shows one page to you, so never call browser tools in parallel. Returns the page read like browser_snapshot. Use it when the user asks to open, show or check something in the browser ("open them" = here, never the user\'s own browser via xdg-open/start unless they name it), or when you need a real page (one that needs scripts or a login the user made there); for plain reading WebFetch/WebSearch are cheaper.',
       {
         url: z.string().min(1).describe('A web address, a full file path, or words to search for'),
         same_tab: z.boolean().optional().describe('Load it in the page that is showing instead of a new page tab'),
+        show: z.boolean().optional().describe('Bring the browser to the front: the user asked to see this page, or has to act on it now'),
       },
-      async ({ url, same_tab }) => browsing(() => browser.open(url, same_tab === true, tabId)),
+      async ({ url, same_tab, show }) => browsing(() => browser.open(url, same_tab === true, tabId, show === true)),
     ),
     tool(
       'browser_snapshot',
@@ -601,13 +665,13 @@ function browserTools(browser: BrowserTools, tabId: string) {
     ),
     tool(
       'browser_click',
-      'Click an element from the latest snapshot by its ref number. When the click downloads a file, the answer says where it landed (the user’s Downloads folder).',
+      'Click an element from the latest snapshot by its ref number. Returns the page as it is after the click (like browser_snapshot, refs renumbered), so you need no snapshot after it. When the click downloads a file, the answer says where it landed (the user’s Downloads folder).',
       { ref: z.number().int().min(1).describe('The element’s number from browser_snapshot') },
       async ({ ref }) => browsing(() => browser.click(ref)),
     ),
     tool(
       'browser_type',
-      'Type into a field from the latest snapshot (replacing what is in it). submit: true presses Enter / sends the form afterwards, e.g. for a search box. On a dropdown (a select: the snapshot lists its options) it picks the option whose text you give, like choosing it; take a new snapshot after, since the page may unlock or change other fields.',
+      'Type into a field from the latest snapshot (replacing what is in it). submit: true presses Enter / sends the form afterwards, e.g. for a search box. On a dropdown (a select: the snapshot lists its options) it picks the option whose text you give, like choosing it. After a submit or a dropdown pick it returns the page as it is now (refs renumbered), so you need no snapshot after it.',
       {
         ref: z.number().int().min(1).describe('The field’s number from browser_snapshot'),
         text: z.string().describe('What to type'),
@@ -617,7 +681,7 @@ function browserTools(browser: BrowserTools, tabId: string) {
     ),
     tool(
       'browser_upload',
-      'Attach a file from this computer to the page, the way picking it in the file dialog does (which you can’t open): give the ref of the page’s upload box, its "Attach"/"Upload" button or the area that takes dropped files (in Gmail: the message body of the draft). Up to 20 MB; zip a folder first. Then take a browser_snapshot and check the page shows the file. Uploading sends the file to that site: it follows the sending rule.',
+      'Attach a file from this computer to the page, the way picking it in the file dialog does (which you can’t open): give the ref of the page’s upload box, its "Attach"/"Upload" button or the area that takes dropped files (in Gmail: the message body of the draft). Up to 20 MB; zip a folder first. Returns the page after it: check it shows the file. Uploading sends the file to that site: it follows the sending rule.',
       {
         ref: z.number().int().min(1).describe('The upload box, button or drop area from browser_snapshot'),
         path: z.string().min(1).describe('The full path of the file on this computer'),
@@ -626,7 +690,7 @@ function browserTools(browser: BrowserTools, tabId: string) {
     ),
     tool(
       'browser_press',
-      'Press a key on the page’s focused element: Enter, Escape, Tab, ArrowDown, ArrowUp, PageDown, PageUp, Space, Backspace.',
+      'Press a key on the page’s focused element: Enter, Escape, Tab, ArrowDown, ArrowUp, PageDown, PageUp, Space, Backspace. Enter and Escape return the page as it is after (refs renumbered).',
       { key: z.string().min(1).describe('A key name like Escape, Tab, ArrowDown, Enter') },
       async ({ key }) => browsing(() => browser.press(key)),
     ),
@@ -652,8 +716,11 @@ function browserTools(browser: BrowserTools, tabId: string) {
     tool(
       'browser_switch',
       'Show a page tab by its number from browser_tabs (a sleeping tab reloads), and read it.',
-      { id: z.number().int().min(1).describe('The tab’s number from browser_tabs') },
-      async ({ id }) => browsing(() => browser.select(id, tabId)),
+      {
+        id: z.number().int().min(1).describe('The tab’s number from browser_tabs'),
+        show: z.boolean().optional().describe('Bring the browser to the front: the user asked to see this page, or has to act on it now'),
+      },
+      async ({ id, show }) => browsing(() => browser.select(id, tabId, show === true)),
     ),
   ];
 }

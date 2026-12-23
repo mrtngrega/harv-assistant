@@ -31,10 +31,10 @@ const session = (percent: number, resetsAt: number): PlanMeter => ({
 });
 
 /** One reply at `at` on model·effort costing `usd`. */
-function reply(s: RouteStore, at: number, usd: number, model = 'sonnet', effort: 'medium' | 'high' = 'medium') {
+function reply(s: RouteStore, at: number, usd: number, model = 'sonnet', effort: 'medium' | 'high' = 'medium', steps?: number) {
   vi.setSystemTime(at);
   s.add({ chatId: `c${at}`, model, effort, source: 'classifier', reason: 'test' });
-  s.finishLast(`c${at}`, { inputTokens: 1000, outputTokens: 100, durationMs: 1000, costUsd: usd });
+  s.finishLast(`c${at}`, { inputTokens: 1000, outputTokens: 100, durationMs: 1000, costUsd: usd, ...(steps ? { steps } : {}) });
 }
 
 // The user's report note (2026-11-25): "i want harv to guess the token/plan usage of a task or plan accurately".
@@ -66,10 +66,20 @@ describe('the cost guide', () => {
     for (let i = 0; i < 3; i++) reply(s, T0 + 20 * H + i * 60_000, 0.6, 'opus');
     const g = s.costGuide(T0 + 24 * H);
     expect(g.windows).toBe(2);
-    // Lower quartile of 5 and 6 %/$: other use of the plan only makes windows look dearer.
-    expect(g.sessionPerUsd).toBeCloseTo(5.25);
+    // $2 at 5 %/$ and $1 at 6 %/$: the middle by spend.
+    expect(g.sessionPerUsd).toBeCloseTo(5);
     expect(g.perReply[0]).toMatchObject({ pick: 'sonnet·medium', replies: 8 });
     expect(g.perReply.find((r) => r.pick === 'opus·medium')?.median).toBeCloseTo(0.6);
+  });
+
+  it('gives what a step costs on each model, once enough steps are logged', () => {
+    vi.useFakeTimers();
+    const s = store();
+    reply(s, T0, 1.2, 'opus', 'medium', 20);
+    reply(s, T0 + 60_000, 0.6, 'opus', 'medium', 10);
+    reply(s, T0 + 120_000, 0.5, 'sonnet', 'medium', 5); // too few to say
+    reply(s, T0 + 180_000, 9, 'opus'); // an older row without steps
+    expect(s.costGuide(T0 + H).perStep).toEqual([{ pick: 'opus·medium', steps: 30, usd: expect.closeTo(0.06) }]);
   });
 
   it('gives no rate until there are enough windows with real spend', () => {

@@ -206,19 +206,26 @@ describe('memory', () => {
     remember('email', 'Mail rules.', dir, { about: 'how he mails', keys: ['send', 'mail'] });
     remember('harv-gmail', 'Harv has his own Gmail.', dir, { about: "Harv's own Gmail", keys: ['harvs inbox'] });
     const s = seen();
-    const hint = memoryNote('the stock volume bar is still there', [], s, dir)!;
+    const hint = memoryNote('the stock volume bar is still there', undefined, s, dir)!;
     expect(hint).toBe(
       '[Maybe in your memory (a word matched; only if this message is really about its thing, read it with recall, names: ["<name>"]): investing (his investing)]',
     );
     expect(hint).not.toContain('ETFs');
-    expect(memoryNote('still the stock bar', [], s, dir)).toBeNull(); // hinted once
+    expect(memoryNote('still the stock bar', undefined, s, dir)).toBeNull(); // hinted once
     // The classifier picking it later still brings the full text.
     expect(memoryNote('how are my stocks doing?', ['investing'], s, dir)).toContain('ETFs on Trading 212.');
-    // Picked and matched at once: full text only, no hint for the same note.
+    // Picked: that note's full text, and no hint for another one a word touched (the classifier passed it over).
     const both = memoryNote('send Hi on Discord, and did you get my mail?', ['harv-gmail'], s, dir)!;
     expect(both).toContain('Harv has his own Gmail.');
-    expect(both).toContain('email (how he mails)');
-    expect(both).not.toContain('Mail rules.');
+    expect(both).not.toContain('email');
+  });
+
+  // A real chat, 2026-12-19: "HUD" is a key of the car note.
+  it('hints nothing once the classifier read the message and named no note', () => {
+    const dir = tempDir();
+    remember('corolla', 'Corolla 7.', dir, { about: 'his car, cluster/HUD', keys: ['hud'] });
+    expect(memoryNote('how do i turn off my hud', [], seen(), dir)).toBeNull();
+    expect(memoryNote('how do i turn off my hud', undefined, seen(), dir)).toContain('corolla (his car, cluster/HUD)');
   });
 
   it('hints nothing for a note recall or an earlier turn already brought in', () => {
@@ -226,7 +233,7 @@ describe('memory', () => {
     remember('cars', 'Corolla 7.', dir, { about: 'his car', keys: ['corolla'] });
     const s = seen();
     s.shown.add('cars');
-    expect(memoryNote('my corolla needs tyres', [], s, dir)).toBeNull();
+    expect(memoryNote('my corolla needs tyres', undefined, s, dir)).toBeNull();
   });
 
   // 2026-11-20: notes go stale; each carries its date, so Harv sees how old a fact is and fixes it when a chat contradicts it.

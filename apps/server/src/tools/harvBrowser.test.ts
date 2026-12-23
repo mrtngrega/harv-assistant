@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import type { BrowserHost } from './browserHost.ts';
 import { formatDownloads, formatSnapshot, formatTabs, HarvBrowser } from './harvBrowser.ts';
 
+/** What the settle check gets from a loaded page that stopped changing. */
+const LOADED = { state: 'complete', quiet: 1000, leaving: false };
+
 /** A host whose click starts a download that ends on the third look (old downloads stay old). */
 const downloadingHost = (finish: 'done' | 'failed') => {
   let looks = 0;
@@ -9,7 +12,9 @@ const downloadingHost = (finish: 'done' | 'failed') => {
   return {
     call: (action: string, params: { script?: string } = {}) => {
       if (action === 'eval')
-        return Promise.resolve(params.script?.includes('readyState') ? 'complete' : { title: 'Shop', url: 'https://shop.test' });
+        return Promise.resolve(
+          params.script?.includes('readyState') ? LOADED : { title: 'Shop', url: 'https://shop.test', elements: [], text: '' },
+        );
       if (action !== 'list') return Promise.resolve(null);
       looks += 1;
       if (looks === 1) return Promise.resolve({ pages: [], active: null, downloads: [old] });
@@ -49,7 +54,7 @@ const fakeHost = (calls: string[]) =>
   ({
     call: (action: string, params: { script?: string } = {}) => {
       calls.push(action);
-      if (action === 'eval') return Promise.resolve(params.script?.includes('readyState') ? 'complete' : null);
+      if (action === 'eval') return Promise.resolve(params.script?.includes('readyState') ? LOADED : null);
       return Promise.resolve({ id: 1 });
     },
   }) as unknown as BrowserHost;
@@ -85,7 +90,7 @@ const countingHost = (log: string[]) => {
   let next = 0;
   return {
     call: (action: string, params: { id?: number; script?: string } = {}) => {
-      if (action === 'eval') return Promise.resolve(params.script?.includes('readyState') ? 'complete' : null);
+      if (action === 'eval') return Promise.resolve(params.script?.includes('readyState') ? LOADED : null);
       if (action === 'open') {
         next += 1;
         log.push(`open ${next}`);
@@ -119,7 +124,7 @@ describe('HarvBrowser page tabs (2026-11-18: the app puts old tabs to sleep, Har
     const host = {
       call: (action: string, params: { id?: number; script?: string } = {}) => {
         calls.push(params.id ? `${action} ${params.id}` : action);
-        if (action === 'eval') return Promise.resolve(params.script?.includes('readyState') ? 'complete' : null);
+        if (action === 'eval') return Promise.resolve(params.script?.includes('readyState') ? LOADED : null);
         return Promise.resolve({ id: params.id });
       },
     } as unknown as BrowserHost;
@@ -152,7 +157,7 @@ describe('HarvBrowser page tabs (2026-11-18: the app puts old tabs to sleep, Har
     let busy = false;
     const host = {
       call: async (action: string, params: { script?: string } = {}) => {
-        if (action === 'eval' && params.script?.includes('readyState')) return 'complete';
+        if (action === 'eval' && params.script?.includes('readyState')) return LOADED;
         if (action === 'open') {
           expect(busy).toBe(false);
           busy = true;
@@ -168,6 +173,77 @@ describe('HarvBrowser page tabs (2026-11-18: the app puts old tabs to sleep, Har
     await Promise.all([browser.open('https://a.example'), browser.open('https://b.example'), browser.snapshot()]);
     expect(order).toEqual(['open', 'open']);
   }, 30_000);
+});
+
+/**
+ * A page for the speed round (2026-12-13): `states` are what the settle check sees, one per look
+ * (the last one repeats); the snapshot script gets a small page. Logs which scripts ran, in order.
+ */
+const scriptedPage = (states: Array<{ state: string; quiet: number; leaving: boolean }>, log: string[]) => {
+  let look = 0;
+  return {
+    call: (action: string, params: { script?: string } = {}) => {
+      const s = params.script ?? '';
+      if (action !== 'eval') return Promise.resolve(null);
+      if (s.includes('readyState')) {
+        log.push('settle');
+        return Promise.resolve(states[Math.min(look++, states.length - 1)]);
+      }
+      if (s.includes('el.click()')) return (log.push('click'), Promise.resolve({ clicked: true }));
+      if (s.includes('__harvChanged = Date.now();\n  return true')) return (log.push('watch'), Promise.resolve(true));
+      if (s.includes('data-harv-ref') && s.includes('elements: out'))
+        return Promise.resolve({ url: 'https://shop.test/cart', title: 'Cart', elements: [], text: 'Your cart: 1 item' });
+      if (s.includes('el.focus()')) return Promise.resolve({ typed: true });
+      return Promise.resolve(true);
+    },
+  } as unknown as BrowserHost;
+};
+
+describe('browser actions answer with the page, after it settles (the speed round, 2026-12-13)', () => {
+  const settled = { state: 'complete', quiet: 1000, leaving: false };
+
+  it('a click watches the page first and returns the page after it, no snapshot step needed', async () => {
+    const log: string[] = [];
+    const said = await new HarvBrowser(scriptedPage([settled], log), () => {}).click(2);
+    expect(log.slice(0, 2)).toEqual(['watch', 'click']);
+    expect(said).toContain('Clicked [2].');
+    expect(said).toContain('Cart · https://shop.test/cart');
+    expect(said).toContain('Your cart: 1 item');
+    expect(said).not.toContain('Take a browser_snapshot');
+  });
+
+  it('a settled page ends the wait at the first look (well under the old fixed second)', async () => {
+    const start = Date.now();
+    await new HarvBrowser(scriptedPage([settled], []), () => {}).click(1);
+    expect(Date.now() - start).toBeLessThan(700);
+  });
+
+  it('waits while the page still changes, or is being left, or still loads', async () => {
+    const log: string[] = [];
+    const states = [
+      { state: 'complete', quiet: 0, leaving: true },
+      { state: 'loading', quiet: 0, leaving: false },
+      { state: 'complete', quiet: 50, leaving: false },
+      settled,
+    ];
+    await new HarvBrowser(scriptedPage(states, log), () => {}).click(1);
+    expect(log.filter((l) => l === 'settle')).toHaveLength(4);
+  });
+
+  it('a page that never stops changing (a ticker) holds the answer only a few seconds', async () => {
+    const start = Date.now();
+    const said = await new HarvBrowser(scriptedPage([{ state: 'complete', quiet: 0, leaving: false }], []), () => {}).click(1);
+    expect(Date.now() - start).toBeLessThan(3500);
+    expect(said).toContain('Your cart');
+  }, 10_000);
+
+  it('typing with submit, a dropdown pick and Enter return the page; plain typing and arrows stay short', async () => {
+    const page = () => new HarvBrowser(scriptedPage([settled], []), () => {});
+    expect(await page().type(1, 'brake pads', true)).toContain('Your cart');
+    expect(await page().type(1, 'brake pads', false)).toBe('Typed into [1].');
+    expect(await page().press('Enter')).toContain('Your cart');
+    expect(await page().press('ArrowDown')).toBe('Pressed ArrowDown.');
+  });
 });
 
 // The ShopNotes chat (2026-11-23): Harv couldn't pick from a dropdown and wrote a Chrome script instead.

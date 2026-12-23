@@ -200,6 +200,23 @@ export function scriptSends(command: string): boolean {
 }
 
 /**
+ * A curl call that only asks a question: a GraphQL query written out in the command (POST is how that API is
+ * read; the Nexus mod list was held as sending, 2026-12-13), or `-G`, which puts the data in the address.
+ * Never with a file, a variable or another command's output in it: that could carry something out.
+ */
+function onlyAsks(args: string[], segment: string): boolean {
+  if (args.some((a) => /^-[a-zA-Z]*[FT]/.test(a) || /^--(form|upload-file)/.test(a))) return false;
+  if (/\$[({\w]|`|<\(|<\s*\S/.test(segment.replace(/'[^']*'/g, "''"))) return false;
+  const bodies = args.flatMap((a, j) =>
+    /^(-[a-zA-Z]*d|--(data|json)(-raw|-binary|-urlencode|-ascii)?)$/.test(a) ? [args[j + 1] ?? ''] : [],
+  );
+  if (!bodies.length || bodies.some((b) => /(^|=)@/.test(b))) return false;
+  if (args.some((a) => /^(-[a-zA-Z]*G|--get)$/.test(a))) return true;
+  const toGraphql = args.some((a) => /^https?:\/\/\S*\/graphql\b/i.test(a));
+  return toGraphql && bodies.every((b) => /^\s*\{\s*"query"\s*:\s*"\s*(query\b|\{)/.test(b) && !/\b(mutation|subscription)\b/i.test(b));
+}
+
+/**
  * Sending data out: curl/wget uploads and POST-like requests, PowerShell web requests
  * with a changing method, mail. curl's flags are case-sensitive (`-f` only fails
  * quietly, `-F` posts a form), so they're read word by word.
@@ -228,6 +245,7 @@ export function sendsData(command: string): boolean {
     if (at === -1) return false;
     const args = ws.slice(at + 1);
     if (/wget(\.exe)?$/i.test(ws[at]!)) return args.some((a) => /^--(post-data|post-file|method|body-data|body-file)\b/.test(a));
+    if (onlyAsks(args, segment)) return false;
     return args.some(
       (a, j) =>
         (/^-[a-zA-Z]*[dFTK]/.test(a) && !a.startsWith('--')) ||

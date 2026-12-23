@@ -79,6 +79,13 @@ export const SNAPSHOT_SCRIPT = `${DEEP_ALL}
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') s.push('locked');
     return s.join(', ');
   };
+  // A link that opens another page: its address, so the gate can tell "a mod called Remove …" from a Remove button.
+  const linkOf = (el) => {
+    if (el.tagName !== 'A' || !/^https?:$/.test(el.protocol || '')) return '';
+    if (el.getAttribute('role') === 'button' || el.hasAttribute('onclick') || el.hasAttribute('data-method') || el.hasAttribute('data-confirm')) return '';
+    const bare = (u) => u.split('#')[0];
+    return bare(el.href) === bare(location.href) ? '' : el.href.slice(0, 300);
+  };
   const out = [];
   const seen = new Set();
   let ref = 1;
@@ -108,6 +115,7 @@ export const SNAPSHOT_SCRIPT = `${DEEP_ALL}
       name: [el.getAttribute('name'), el.id, el.getAttribute('autocomplete')].filter(Boolean).join(' ').slice(0, 80),
       formSubmit: submit ? (submit.innerText || submit.value || '').trim().slice(0, 60) : '',
       state: stateOf(el),
+      ...(linkOf(el) ? { href: linkOf(el) } : {}),
       ...(el instanceof HTMLSelectElement
         ? { options: [...el.options].slice(0, 40).map((o) => (o.selected ? '*' : '') + o.text.trim().slice(0, 40)), disabled: el.disabled }
         : {}),
@@ -177,6 +185,42 @@ const TYPES: Record<string, string> = {
 };
 const mimeOf = (path: string) => TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream';
 
+/** A page counts as settled once it went this long without changing. */
+const QUIET_MS = 300;
+/** A loaded page that keeps changing (a ticker, an ad) counts as settled after this. */
+const BUSY_MS = 2500;
+const POLL_MS = 120;
+/** A click's navigation starts within a moment; before that the old page still looks settled. */
+const FIRST_LOOK_MS = 150;
+/** How long a page that started leaving may still answer before it counts as staying. */
+const LEAVE_MS = 4000;
+/** Opening, going back or switching tabs: the new document may not be the one answering yet. */
+const NEW_PAGE_LOOK_MS = 400;
+/** Page helper: starts noting when the page last changed and whether it is being left (once per page). */
+const WATCHER = `
+  const w = window;
+  const startWatch = () => {
+    if (w.__harvWatch) return;
+    w.__harvLeaving = false;
+    w.__harvChanged = Date.now();
+    w.__harvWatch = new MutationObserver(() => { w.__harvChanged = Date.now(); });
+    w.__harvWatch.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+    addEventListener('beforeunload', () => { w.__harvLeaving = Date.now(); });
+    addEventListener('pagehide', () => { w.__harvLeaving = Date.now(); });
+  };`;
+/** Before an action: watch, and count from now. */
+export const WATCH_SCRIPT = `${WATCHER}
+  startWatch();
+  w.__harvLeaving = false;
+  w.__harvChanged = Date.now();
+  return true;`;
+/** While waiting: a new page (after leaving) has no watcher yet, so it starts one and counts as just changed. */
+export const SETTLE_SCRIPT = `${WATCHER}
+  startWatch();
+  // A page still here LEAVE_MS after it started leaving stayed (a download, a refused navigation).
+  const leaving = !!w.__harvLeaving && Date.now() - w.__harvLeaving < ${LEAVE_MS};
+  return { state: document.readyState, quiet: Date.now() - w.__harvChanged, leaving };`;
+
 const GONE = (ref: number) => `No element [${ref}] on the page any more (it changed). Take a new browser_snapshot.`;
 
 /** Keys a page script can press on the focused element. */
@@ -199,8 +243,11 @@ export class HarvBrowser {
     private host: BrowserHost,
     /** Tells the dashboards Harv is using the browser (the tab shows it). */
     private busy: () => void,
-    /** Shows the browser in that chat (Harv opened pages the user had to go looking for, 2026-11-15). */
-    private show: (tabId: string) => void = () => {},
+    /**
+     * Gives that chat a Browser tab (Harv opened pages the user had to go looking for, 2026-11-15). It comes
+     * to the front only with `front`: each page opened took the screen from the user (his report, 2026-12-13).
+     */
+    private show: (tabId: string, front: boolean) => void = () => {},
   ) {}
 
   /** One browser action at a time: parallel calls raced and read each other's pages (2026-11-18). */
@@ -244,16 +291,27 @@ export class HarvBrowser {
     return note ? `${said}\n\n[Downloads] ${note}` : said;
   }
 
-  /** Waits until the page has loaded (or a while has passed), then a moment for scripts to draw it. */
-  private async settle(ms = 15_000): Promise<void> {
-    await sleep(400);
-    const end = Date.now() + ms;
-    while (Date.now() < end) {
-      const state = await this.eval<string>('return document.readyState').catch(() => 'loading');
-      if (state === 'complete') break;
-      await sleep(400);
+  /**
+   * Waits until the page has loaded and stopped changing for QUIET_MS (or `ms` has passed). Was a fixed
+   * 400 + 600 ms around the load check: every click waited at least a second, also when nothing loaded
+   * (the speed round, 2026-12-13). A page that keeps moving (a ticker, an ad) ends the wait after
+   * BUSY_MS once loaded. `watch()` must have run in the page before the action.
+   */
+  private async settle(ms = 15_000, firstLook = FIRST_LOOK_MS): Promise<void> {
+    const start = Date.now();
+    await sleep(firstLook);
+    for (;;) {
+      const s = await this.eval<{ state: string; quiet: number; leaving: boolean }>(SETTLE_SCRIPT).catch(() => null);
+      const waited = Date.now() - start;
+      if (waited >= ms) return;
+      if (s && s.state === 'complete' && !s.leaving && (s.quiet >= QUIET_MS || waited >= BUSY_MS)) return;
+      await sleep(POLL_MS);
     }
-    await sleep(600);
+  }
+
+  /** Starts noting page changes and leaving (before an action that may change or leave the page). */
+  private watch(): Promise<unknown> {
+    return this.eval(WATCH_SCRIPT).catch(() => undefined);
   }
 
   snapshot(): Promise<string> {
@@ -280,14 +338,14 @@ export class HarvBrowser {
    * Tabs are cheap to keep: the app keeps only the few most recent live and puts the rest to
    * sleep (browser.rs AWAKE; ten live tabs made the notebook hot, 2026-11-18).
    */
-  open(target: string, sameTab = false, tabId?: string): Promise<string> {
+  open(target: string, sameTab = false, tabId?: string, front = false): Promise<string> {
     return this.serial(async () => {
       this.busy();
-      if (tabId) this.show(tabId);
+      if (tabId) this.show(tabId, front);
       const url = toBrowserUrl(target, homedir());
       return this.withDownloads(async () => {
         await this.host.call(sameTab ? 'navigate' : 'open', { url });
-        await this.settle();
+        await this.settle(15_000, NEW_PAGE_LOOK_MS);
         return this.read();
       });
     });
@@ -313,12 +371,12 @@ export class HarvBrowser {
   }
 
   /** Shows tab `id` (waking it if it sleeps), and reads it. */
-  select(id: number, tabId?: string): Promise<string> {
+  select(id: number, tabId?: string, front = false): Promise<string> {
     return this.serial(async () => {
       this.busy();
-      if (tabId) this.show(tabId);
+      if (tabId) this.show(tabId, front);
       await this.host.call('select', { id });
-      await this.settle();
+      await this.settle(15_000, NEW_PAGE_LOOK_MS);
       return this.read();
     });
   }
@@ -329,11 +387,18 @@ export class HarvBrowser {
 
   private async clickNow(ref: number): Promise<string> {
     this.busy();
+    await this.watch();
     const r = await this.eval<{ gone?: boolean } | null>(`${byRef(ref)} el.click(); return { clicked: true };`);
     if (!r || r.gone) return GONE(ref);
     await this.settle(8000);
-    const where = await this.eval<{ title: string; url: string }>('return { title: document.title, url: location.href }');
-    return `Clicked [${ref}]. Now on: ${where.title || '(no title)'} · ${where.url}. Take a browser_snapshot to see the page.`;
+    // The page as it is now comes back with the click: a browser_snapshot after every click was a whole
+    // extra step for the model, 3-5 s each (the speed round, 2026-12-13).
+    return this.after(`Clicked [${ref}].`);
+  }
+
+  /** What an action did, then the page as it is now (refs renumbered). */
+  private async after(said: string): Promise<string> {
+    return `${said} The page now (refs renumbered):\n\n${await this.read()}`;
   }
 
   /** Types into a field (replacing what's there), like the user would; submit sends Enter / the form. */
@@ -343,6 +408,7 @@ export class HarvBrowser {
 
   private async typeNow(ref: number, value: string, submit: boolean): Promise<string> {
     this.busy();
+    await this.watch();
     const r = await this.eval<{ gone?: boolean; picked?: string; choices?: string[]; locked?: boolean } | null>(`${byRef(ref)}
       el.focus();
       const text = ${JSON.stringify(value)};
@@ -381,11 +447,13 @@ export class HarvBrowser {
     if (r.locked) return `Dropdown [${ref}] is locked (disabled): the page unlocks it after an earlier choice. Pick that first.`;
     if (r.choices) return `Dropdown [${ref}] has no option "${value}". Its options: ${r.choices.join(' | ')}.`;
     if (r.picked !== undefined) {
-      await sleep(500);
-      return `Picked "${r.picked}" in dropdown [${ref}]. Take a browser_snapshot: the page may have changed (other dropdowns unlocked, prices shown).`;
+      // Other dropdowns may unlock, prices show: the page as it is after the choice.
+      await this.settle(4000);
+      return this.after(`Picked "${r.picked}" in dropdown [${ref}].`);
     }
-    if (submit) await this.settle(8000);
-    return submit ? `Typed into [${ref}] and submitted. Take a browser_snapshot to see the result.` : `Typed into [${ref}].`;
+    if (!submit) return `Typed into [${ref}].`;
+    await this.settle(8000);
+    return this.after(`Typed into [${ref}] and submitted.`);
   }
 
   press(key: string): Promise<string> {
@@ -399,6 +467,7 @@ export class HarvBrowser {
       return `Unknown key "${key}". Known: ${Object.values(KEYS)
         .map((x) => x.code)
         .join(', ')}.`;
+    await this.watch();
     await this.eval(`
       const el = document.activeElement || document.body;
       const opts = { key: ${JSON.stringify(k.key)}, code: ${JSON.stringify(k.code)}, keyCode: ${k.keyCode}, which: ${k.keyCode}, bubbles: true, cancelable: true };
@@ -408,7 +477,12 @@ export class HarvBrowser {
       if (go && opts.key === 'PageDown') scrollBy(0, innerHeight * 0.85);
       if (go && opts.key === 'PageUp') scrollBy(0, -innerHeight * 0.85);
       return true;`);
-    if (k.key === 'Enter') await this.settle(8000);
+    // Enter may send a form or open a page, Escape closes a menu: the page as it is after. Arrows and the
+    // rest come in runs (down, down, down), so they stay short and a snapshot reads the result.
+    if (k.key === 'Enter' || k.key === 'Escape') {
+      await this.settle(k.key === 'Enter' ? 8000 : 3000);
+      return this.after(`Pressed ${k.key}.`);
+    }
     return `Pressed ${k.key}.`;
   }
 
@@ -444,6 +518,7 @@ export class HarvBrowser {
       if (size > MAX_UPLOAD)
         return `${basename(file)} is ${Math.round(size / 1e6)} MB; the browser takes files up to ${MAX_UPLOAD / 1e6} MB this way. Share a big one by a link (Drive) instead.`;
       const data = readFileSync(file).toString('base64');
+      await this.watch();
       const r = await this.eval<{ gone?: boolean; via?: string } | null>(`${byRef(ref)}
         const bytes = Uint8Array.from(atob(${JSON.stringify(data)}), (c) => c.charCodeAt(0));
         const file = new File([bytes], ${JSON.stringify(basename(file))}, { type: ${JSON.stringify(mimeOf(file))}, lastModified: Date.now() });
@@ -461,8 +536,10 @@ export class HarvBrowser {
           el.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: dt }));
         return { via: 'drop' };`);
       if (!r || r.gone) return GONE(ref);
-      await sleep(1500);
-      return `Put ${basename(file)} (${Math.round(size / 1024)} KB) into [${ref}] (${r.via === 'input' ? 'its upload box' : 'dropped onto it'}). Take a browser_snapshot and check the page shows it (an attachment chip, a file name) before you go on; if it doesn't, try the page's drop area or another element.`;
+      await this.settle(4000);
+      return this.after(
+        `Put ${basename(file)} (${Math.round(size / 1024)} KB) into [${ref}] (${r.via === 'input' ? 'its upload box' : 'dropped onto it'}). Check below that the page shows it (an attachment chip, a file name) before you go on; if it doesn't, try the page's drop area or another element.`,
+      );
     });
   }
 
@@ -470,7 +547,7 @@ export class HarvBrowser {
     return this.serial(async () => {
       this.busy();
       await this.host.call('back');
-      await this.settle(8000);
+      await this.settle(8000, NEW_PAGE_LOOK_MS);
       return this.read();
     });
   }

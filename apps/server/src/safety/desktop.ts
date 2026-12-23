@@ -379,3 +379,13 @@ const NAMES_A_MONITOR = [
   /(?<![\p{L}])(ľav|lav|prav|hlavn|druh|prv|veľk|velk|men[sš]|ob[ae]|obidv|v[sš]etk)\p{L}*\s+(monitor|obrazovk|displej)\p{L}*/iu,
 ];
 export const namesAMonitor = (message: string) => NAMES_A_MONITOR.some((re) => re.test(message));
+
+/**
+ * A shell command that starts a program with a window: Start-Process (and its aliases), cmd's start,
+ * Invoke-Item, explorer, an app link (ms-photos:, ms-settings:), shell:AppsFolder (the 2026-12-08 photo
+ * chat: Photos started this way stayed on the main monitor), xdg-open, or a .exe run by path.
+ */
+const LAUNCH =
+  /(^|[\s;&|(`])(start-process|saps|start|invoke-item|ii|explorer(\.exe)?|xdg-open)\s|\bms-[a-z-]+:|\bshell:AppsFolder\\|(^|[\s;&|(])&\s*("[^"]+\.exe"|'[^']+\.exe'|\S+\.exe\b)/i;
+
+export const launchesProgram = (command: string) => LAUNCH.test(command);

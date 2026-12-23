@@ -14,6 +14,8 @@ function MeterCard({ m }: { m: PlanMeter }) {
         ['Resets', resetTime(m.resetsAt)],
         ['Pace', pace(m)],
       ];
+  // Without the field (an older server, a per-model meter) the row stays out.
+  if (m.tokens !== undefined) rows.push(['New tokens', tokens(m.tokens)]);
   return (
     <Card title={session ? 'Session' : 'Weekly'} sub={sub} value={pct(m.percent)} load={m.percent}>
       <Rows rows={rows} />
@@ -82,8 +84,6 @@ export function PlanDetails({ usage }: { usage: PlanUsage | null }) {
           />
         </Card>
       )}
-
     </>
   );
 }
-

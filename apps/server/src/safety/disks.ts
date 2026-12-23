@@ -4,12 +4,10 @@ import { listDisks, type Disk } from '../tools/drives.ts';
 // any other disk is asked first). The safety check is synchronous, so it reads a cached list that
 // the gate refreshes before it judges a disk command (listing disks takes a second or two).
 
+/** The disks as last listed (null: never listed, or listing failed). */
 let known: Disk[] | null = null;
 let at = 0;
 const FRESH_MS = 10_000;
-
-/** The disks as last listed (null: never listed, or listing failed). */
-export const knownDisks = (): Disk[] | null => known;
 
 /** For tests: set the list by hand. */
 export function setKnownDisks(disks: Disk[] | null): void {

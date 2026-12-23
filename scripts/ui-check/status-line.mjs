@@ -1,25 +1,19 @@
 // Screenshots the status line above the command line, idle and during a fake turn (made-up
 // server messages handed to this headless page's WebSocket: no plan usage, nothing saved).
 // Usage: node scripts/ui-check/status-line.mjs [width]
-import { launch } from './cdp.mjs';
+import { launch, FAKE_SERVER } from './cdp.mjs';
 
 const width = Number(process.argv[2] ?? 1500);
 const page = await launch({ width, height: 900 });
 await page.send('Page.addScriptToEvaluateOnNewDocument', {
-  source: `(() => {
-    const Real = window.WebSocket;
-    window.WebSocket = function (...args) { const ws = new Real(...args); if (String(args[0]).endsWith("/ws")) window.__harvSocket = ws; return ws; };
-    window.WebSocket.prototype = Real.prototype;
-    Object.assign(window.WebSocket, { OPEN: 1, CLOSED: 3, CONNECTING: 0, CLOSING: 2 });
-  })();`,
+  source: FAKE_SERVER,
 });
 await page.goto('http://127.0.0.1:4316/');
 for (let i = 0; i < 40 && !(await page.eval('typeof window.__harvSocket?.onmessage === "function"')); i++) await page.sleep(250);
 // The app's own copy of the chat store (Vite may load it with a ?t= version; a plain import would be a second copy).
-const tabId = await page.eval(`(() => {
-  const url = performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/lib/chatStore.ts'));
-  return import(url).then((m) => m.getChatState().activeId);
-})()`);
+const tabId = await page.eval(`window.__harvLib('chatStore').then((m) => m.getChatState().activeId)`);
+await page.eval(`window.__harvLib('chatStore').then((m) => (m.chat.setView(${JSON.stringify(tabId)}, 'chat'), true))`);
+await page.sleep(600);
 // The status line belongs to a chat: with Settings (or nothing) in front there's none to show.
 if (!(await page.eval(`!!document.querySelector('[role=status][aria-label^="Harv is"]')`))) {
   console.log(`No status line: the active tab (${tabId}) isn't a chat. Open a chat in Harv and run this again.`);

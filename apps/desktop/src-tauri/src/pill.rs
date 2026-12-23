@@ -1,8 +1,10 @@
 //! Desktop control's pill (docs/PLAN.md §6t item 1 "The pill"): while Harv uses the mouse and
 //! keyboard, a small glass window floats over every other window, top centre of the monitor Harv
 //! acts on (it follows the action across monitors), with what Harv is doing and a STOP button. It never takes the focus (Harv's typing has to land in the app it
-//! works in), stays out of screenshots (Windows-MCP's and the user's), and is the bundled
-//! `pill.html`, so it gets only the commands it needs (capabilities/pill.json).
+//! works in), and is the bundled `pill.html`, so it gets only the commands it needs
+//! (capabilities/pill.json). It shows in screenshots and recordings: never set
+//! WDA_EXCLUDEFROMCAPTURE on a Harv window, NVIDIA takes it for protected content and Instant
+//! Replay stops recording (NVFBC_ERROR_PROTECTED_CONTENT).
 //!
 //! Since pass C round 2 (docs/review/pass-c.md C2) the same window is also Harv's face on the
 //! desktop when his own window isn't in front: a small pill while he works (face, what he's doing,
@@ -91,6 +93,7 @@ pub async fn desktop_pill(
     match action {
         Some(action) => {
             CONTROLLING.store(true, Ordering::SeqCst);
+            let_harv_raise_windows();
             show(&app, &action, chat.as_deref().unwrap_or(""), at)
         }
         None => {
@@ -100,6 +103,23 @@ pub async fn desktop_pill(
         }
     }
 }
+
+/// Before each desktop action: Windows lets only the program in front bring another window to the
+/// front, and that is usually this app (the user just sent the message here). Windows-MCP runs in the
+/// background, so an app it opened stayed behind and App switch failed ("Failed to bring Calculator to
+/// the foreground within 1 second"; alt+f4 would have hit the wrong window; the speed round,
+/// 2026-12-13). This hands that right on for the next window change; Windows takes it back at the
+/// user's next input.
+#[cfg(windows)]
+fn let_harv_raise_windows() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, ASFW_ANY};
+    unsafe {
+        AllowSetForegroundWindow(ASFW_ANY);
+    }
+}
+
+#[cfg(not(windows))]
+fn let_harv_raise_windows() {}
 
 /// Harv's face on the desktop (pass C, C2), or `None` for nothing. The dashboard sends it only while
 /// Harv's window isn't in front; desktop control's pill wins while it runs.
@@ -368,6 +388,8 @@ fn hide(app: &AppHandle) {
     *PLACED_ON.lock().unwrap() = None;
     if let Some(glow) = app.get_webview_window(GLOW) {
         hide_quietly(&glow);
+        // Its breathing stops while hidden (glow.html `.rest`): the web view still draws it otherwise.
+        let _ = glow.eval("document.body.classList.add('rest')");
     }
     tray::set_desktop(app, false);
     // Done with the desktop: back to Harv's window (the user's wish, 2026-11-09), also when it stepped aside.
@@ -396,8 +418,8 @@ fn step_aside(app: &AppHandle, monitor: &Monitor) {
 }
 
 /// The screen glow (`glow.html`, the user's wish 2026-11-10): a soft frame around the whole monitor
-/// Harv acts on, under the pill. Every click goes through it, it never takes the focus, and it stays
-/// out of screenshots. True when it was just shown.
+/// Harv acts on, under the pill. Every click goes through it, it never takes the focus.
+/// True when it was just shown.
 fn show_glow(app: &AppHandle, monitor: &Monitor, moved: bool) -> bool {
     let glow = match app.get_webview_window(GLOW) {
         Some(glow) => glow,
@@ -423,11 +445,39 @@ fn show_glow(app: &AppHandle, monitor: &Monitor, moved: bool) -> bool {
         ));
     }
     if !visible {
+        let _ = glow.eval("document.body.classList.remove('rest')");
         show_quietly(&glow);
-        #[cfg(target_os = "linux")]
-        let _ = glow.set_ignore_cursor_events(true);
     }
+    // Every action, not just the first show: GTK may map or resize the window after this call.
+    #[cfg(target_os = "linux")]
+    click_through(&glow);
     !visible
+}
+
+/// Lets every click through the glow on Linux. tao's set_ignore_cursor_events shapes the top window
+/// only; the web view's own window still took the clicks, so on 25 Nov and 13 Dec none of Harv's
+/// clicks reached Discord under the glow (the same clicks worked without the app). This clears the
+/// input area of the GTK widget (kept across shows) and of every GDK window under it.
+#[cfg(target_os = "linux")]
+fn click_through(window: &tauri::WebviewWindow) {
+    let _ = window.set_ignore_cursor_events(true);
+    let _ = window.with_webview(|platform| {
+        use gtk::prelude::*;
+        fn clear(w: &gtk::gdk::Window, none: &gtk::cairo::Region) {
+            w.input_shape_combine_region(none, 0, 0);
+            for child in w.children() {
+                clear(&child, none);
+            }
+        }
+        let view: gtk::Widget = platform.inner().upcast();
+        let Some(top) = view.toplevel() else { return };
+        let none = gtk::cairo::Region::create();
+        top.input_shape_combine_region(Some(&none));
+        view.input_shape_combine_region(Some(&none));
+        if let Some(gdk_window) = top.window() {
+            clear(&gdk_window, &none);
+        }
+    });
 }
 
 fn create_glow(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
@@ -448,8 +498,6 @@ fn create_glow(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
     // app down at the first real desktop action (2026-11-16). There it's set in show_glow instead.
     #[cfg(not(target_os = "linux"))]
     glow.set_ignore_cursor_events(true)?;
-    #[cfg(windows)]
-    keep_out_of_screenshots(&glow);
     Ok(glow)
 }
 
@@ -468,8 +516,6 @@ fn create(app: &AppHandle, text: &str) -> tauri::Result<tauri::WebviewWindow> {
         .focusable(false)
         .visible(false)
         .build()?;
-    #[cfg(windows)]
-    keep_out_of_screenshots(&window);
     Ok(window)
 }
 
@@ -560,18 +606,4 @@ fn hide_quietly(window: &tauri::WebviewWindow) {
 #[cfg(not(windows))]
 fn hide_quietly(window: &tauri::WebviewWindow) {
     let _ = window.hide();
-}
-
-/// Screenshots (Windows-MCP's Screenshot, the user's own) leave the pill out, so Harv never
-/// reads its own pill as part of the app it works in.
-#[cfg(windows)]
-fn keep_out_of_screenshots(window: &tauri::WebviewWindow) {
-    use windows_sys::Win32::UI::WindowsAndMessaging::{
-        SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE,
-    };
-    if let Ok(hwnd) = window.hwnd() {
-        unsafe {
-            SetWindowDisplayAffinity(hwnd.0 as _, WDA_EXCLUDEFROMCAPTURE);
-        }
-    }
 }

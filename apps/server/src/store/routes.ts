@@ -36,8 +36,12 @@ const GUIDE_DAYS = 14;
  * each one counted as a window of its own and the cost guide had almost nothing to measure (2026-12-03).
  */
 const resetOf = (at: number | null) => (at === null ? null : Math.round(at / 600_000));
+/** A stretch of the session meter counts for its rate from this much of Harv's own spend on. */
+const MIN_STRETCH_USD = 1;
 /** A meter window counts for the rate only with at least this much of Harv's own spend in it (1% steps are coarse). */
 const MIN_WINDOW_USD = 0.5;
+/** A model's cost per step counts from this many steps on. */
+const MIN_STEPS = 20;
 /** And only once there are this many such windows. */
 const MIN_WINDOWS = 2;
 
@@ -55,10 +59,12 @@ export interface CostGuide {
   sessionPerUsd?: number;
   /** The same for the weekly all-models meter. */
   weeklyPerUsd?: number;
-  /** How many session windows the rate came from. */
+  /** How many stretches of the session meter the rate came from. */
   windows: number;
   /** A reply's notional cost by model·effort: the median and the dear end (90th percentile), in USD. */
   perReply: { pick: string; replies: number; median: number; p90: number }[];
+  /** What one step (one call to Claude) costs by model·effort, in USD: a job is estimated in steps. */
+  perStep: { pick: string; steps: number; usd: number }[];
 }
 
 export interface RouteEntry {
@@ -70,6 +76,17 @@ export interface RouteEntry {
   category?: string;
   difficulty?: number;
   stakes?: string;
+}
+
+/** A chat's latest task decision, as logged. */
+export interface TaskRow {
+  model: string;
+  effort: EffortLevel;
+  reason: string;
+  at: number;
+  category: string | null;
+  difficulty: number | null;
+  stakes: string | null;
 }
 
 /**
@@ -94,6 +111,7 @@ export class RouteStore {
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS routes_by_uid ON routes(uid)');
     // Each turn's notional cost (2026-11-26), and the meter's readings, for the cost guide.
     if (!columns.some((c) => c.name === 'cost_usd')) this.db.exec('ALTER TABLE routes ADD COLUMN cost_usd REAL');
+    if (!columns.some((c) => c.name === 'steps')) this.db.exec('ALTER TABLE routes ADD COLUMN steps INTEGER');
     this.db.exec(METER_SCHEMA);
     const missing = this.db.prepare('SELECT id FROM routes WHERE uid IS NULL').all() as { id: number }[];
     if (missing.length) {
@@ -137,6 +155,22 @@ export class RouteStore {
       );
   }
 
+  /**
+   * This device's latest task decision in a chat (not small talk or the user's own picks), so a
+   * follow-up right after a restart keeps it instead of asking the classifier again (the speed round, 2026-12-13).
+   */
+  lastTask(chatId: string): TaskRow | undefined {
+    return (
+      (this.db
+        .prepare(
+          `SELECT model, effort, reason, at, category, difficulty, stakes FROM routes
+           WHERE chat_id = ? AND remote = 0 AND source IN ('classifier', 'followup', 'fallback', 'stepup', 'rule') AND reason <> 'small talk'
+           ORDER BY id DESC LIMIT 1`,
+        )
+        .get(chatId) as TaskRow | undefined) ?? undefined
+    );
+  }
+
   /** Feedback on a chat's latest decision ("harder" = the user asked for more). */
   markLast(chatId: string, feedback: string): void {
     const id = this.lastId(chatId);
@@ -158,8 +192,8 @@ export class RouteStore {
   finishLast(chatId: string, usage: ChatUsage): void {
     const id = this.lastId(chatId);
     this.db
-      .prepare('UPDATE routes SET input_tokens = ?, output_tokens = ?, cost_usd = ? WHERE id = ?')
-      .run(usage.inputTokens, usage.outputTokens, usage.costUsd ?? null, id ?? null);
+      .prepare('UPDATE routes SET input_tokens = ?, output_tokens = ?, cost_usd = ?, steps = ? WHERE id = ?')
+      .run(usage.inputTokens, usage.outputTokens, usage.costUsd ?? null, usage.steps ?? null, id ?? null);
   }
 
   /**
@@ -203,7 +237,7 @@ export class RouteStore {
       }
       return ratios.length >= MIN_WINDOWS ? { perUsd: quantile(ratios, 0.25), windows: ratios.length } : undefined;
     };
-    const session = rate('session', (r) => String(resetOf(r.resetsAt)));
+    const session = this.sessionRate(since);
     const weekly = rate('weekly_all', (r) => `${resetOf(r.resetsAt)}:${Math.floor(r.at / DAY_MS)}`);
     const byModel = new Map<string, number[]>();
     const rows = this.db.prepare('SELECT model, effort, cost_usd AS usd FROM routes WHERE at >= ? AND cost_usd > 0').all(since) as {
@@ -216,7 +250,49 @@ export class RouteStore {
       .filter(([, xs]) => xs.length >= 3)
       .map(([pick, xs]) => ({ pick, replies: xs.length, median: quantile(xs, 0.5), p90: quantile(xs, 0.9) }))
       .sort((a, b) => b.replies - a.replies);
-    return { sessionPerUsd: session?.perUsd, weeklyPerUsd: weekly?.perUsd, windows: session?.windows ?? 0, perReply };
+    const perStep = this.db
+      .prepare(
+        `SELECT model || '·' || effort AS pick, SUM(steps) AS steps, SUM(cost_usd) / SUM(steps) AS usd FROM routes
+         WHERE at >= ? AND cost_usd > 0 AND steps > 0 GROUP BY 1 HAVING SUM(steps) >= ${MIN_STEPS} ORDER BY 2 DESC`,
+      )
+      .all(since) as CostGuide['perStep'];
+    return { sessionPerUsd: session?.perUsd, weeklyPerUsd: weekly?.perUsd, windows: session?.windows ?? 0, perReply, perStep };
+  }
+
+  /**
+   * % of the 5-hour session per notional dollar, measured in short stretches of the meter: each runs from one
+   * reading to the first later one with at least a dollar of Harv's replies between them and none just started.
+   * The middle by spend is taken: whole windows (until 2026-12-22) also counted the dev sessions in between and
+   * said 7.5 where four real jobs came to 4.0-5.8.
+   */
+  private sessionRate(since: number): { perUsd: number; windows: number } | undefined {
+    const readings = this.db
+      .prepare("SELECT at, percent, resets_at AS resetsAt FROM meter_log WHERE kind = 'session' AND at >= ? ORDER BY at")
+      .all(since) as { at: number; percent: number; resetsAt: number | null }[];
+    const replies = this.db.prepare('SELECT at, cost_usd AS usd FROM routes WHERE at >= ? AND cost_usd > 0 ORDER BY at').all(since) as {
+      at: number;
+      usd: number;
+    }[];
+    const stretches: { perUsd: number; usd: number }[] = [];
+    let from: (typeof readings)[number] | undefined;
+    for (const r of readings) {
+      if (!from || resetOf(from.resetsAt) !== resetOf(r.resetsAt) || r.percent < from.percent) {
+        from = r;
+        continue;
+      }
+      const start = from.at;
+      const usd = replies.filter((x) => x.at >= start && x.at < r.at).reduce((n, x) => n + x.usd, 0);
+      // A reply's row carries its start, its spend comes after: one that just began isn't in the meter yet.
+      if (usd < MIN_STRETCH_USD || replies.some((x) => x.at > r.at - 4 * 60_000 && x.at <= r.at)) continue;
+      stretches.push({ perUsd: (r.percent - from.percent) / usd, usd });
+      from = r;
+    }
+    if (stretches.length < MIN_WINDOWS) return undefined;
+    stretches.sort((a, b) => a.perUsd - b.perUsd);
+    const half = stretches.reduce((n, x) => n + x.usd, 0) / 2;
+    let sum = 0;
+    const middle = stretches.find((x) => (sum += x.usd) >= half)!;
+    return { perUsd: middle.perUsd, windows: stretches.length };
   }
 
   /** Harv's own usage: today's turns and tokens, and the last week's routing split. */

@@ -21,6 +21,11 @@ export interface ScheduledTask {
   created: number;
   /** The device it runs on (it doesn't travel with sync). */
   device: string;
+  /**
+   * Each run is a short session of its own (the task and its last results, not the whole chat), and
+   * its answer is posted in the chat: a check every 5 min in a long chat re-read it all each time.
+   */
+  ownSession?: boolean;
 }
 
 export type ScheduleClientMessage = { type: 'schedule.cancel'; id: string };

@@ -52,6 +52,38 @@ function inTime(ms: number): string {
 
 const pct = (x: number) => (x < 1 ? `${x.toFixed(1)}%` : `${Math.round(x)}%`);
 
+/** A part of a job Harv is asked to estimate. */
+export interface JobPart {
+  what: string;
+  kind: 'small' | 'piece' | 'live';
+  count?: number;
+}
+
+/**
+ * Steps per part, from the real jobs in the log (8-22 Dec 2026, mostly one app project on Opus medium): requests with
+ * three pieces took 75 and 69 steps, two small fixes 8 and 11, a round at the car 9-42 with a middle of ~22, the
+ * start of a session and its bye ~15 together. Harv's own count of steps swung between 65 and 100 for one job.
+ */
+const PART_STEPS: Record<JobPart['kind'], number> = { small: 10, piece: 24, live: 22 };
+const WRAP_STEPS = 15;
+
+/** A job's estimate: its parts' steps × what a step costs on that model, as a range. */
+export function jobEstimate(g: CostGuide, parts: JobPart[], model = 'opus·medium'): string {
+  const n = (p: JobPart) => Math.max(1, Math.round(p.count ?? 1));
+  const steps = parts.reduce((sum, p) => sum + PART_STEPS[p.kind] * n(p), WRAP_STEPS);
+  const cost = g.perStep.find((s) => s.pick === model) ?? g.perStep.find((s) => s.pick.startsWith(`${model.split('·')[0]}·`));
+  if (!cost || g.sessionPerUsd === undefined)
+    return `Estimate: about ${steps} steps. Not enough logged on ${model} yet to turn that into % of the session: say so.`;
+  const mid = steps * cost.usd * g.sessionPerUsd;
+  const row = (p: JobPart) => `${p.what}${n(p) > 1 ? ` ×${n(p)}` : ''} ${PART_STEPS[p.kind] * n(p)}`;
+  return [
+    `Estimate for this job in a fresh chat on ${cost.pick}: about ${Math.round(mid)}% of the session, range ${Math.round(mid * 0.75)}–${Math.round(mid * 1.35)}%.`,
+    `Steps: ${parts.map(row).join(', ')}, start and wrap-up ${WRAP_STEPS} = ${steps}.`,
+    ...(mid * 1.35 > SESSION_STOP_AT ? ['The top of the range is more than one session: say so and offer to split it.'] : []),
+    'Give the user this range as it is; change it only for a reason you can name (a job in your notes with nearly the same parts, a long chat instead of a fresh one), and say that reason.',
+  ].join('\n');
+}
+
 /**
  * How to estimate a task's plan usage from what replies cost here (the user's report note, 2026-11-25:
  * "guess the token/plan usage of a task or plan accurately").
@@ -63,20 +95,31 @@ export function costGuideText(g: CostGuide): string {
     g.sessionPerUsd !== undefined
       ? `${r.pick} ≈ ${pct(r.median * g.sessionPerUsd)} of the session (dear ones up to ${pct(r.p90 * g.sessionPerUsd)}; ${r.replies} replies)`
       : `${r.pick} ≈ $${r.median.toFixed(2)} (dear ones up to $${r.p90.toFixed(2)}; ${r.replies} replies)`;
+  const tenSteps = (s: CostGuide['perStep'][number]) =>
+    `${s.pick} ≈ ${g.sessionPerUsd !== undefined ? `${pct(10 * s.usd * g.sessionPerUsd)} of the session` : `$${(10 * s.usd).toFixed(2)}`}`;
   const rate =
     g.sessionPerUsd !== undefined
-      ? `1% of the 5-hour session ≈ $${(1 / g.sessionPerUsd).toFixed(2)} of notional cost${g.weeklyPerUsd ? `, 1% of the week ≈ $${(1 / g.weeklyPerUsd).toFixed(2)}` : ''} (from ${g.windows} session windows).`
+      ? `1% of the 5-hour session ≈ $${(1 / g.sessionPerUsd).toFixed(2)} of notional cost${g.weeklyPerUsd ? `, 1% of the week ≈ $${(1 / g.weeklyPerUsd).toFixed(2)}` : ''} (from ${g.windows} measured stretches).`
       : 'Not enough meter readings yet to turn dollars into %: give the estimate in replies and say the % is a rough guess.';
   return [
     'Cost guide, measured on the last two weeks of replies against the meter (an estimate; other use of the plan, like Claude Code sessions, adds to the meter too):',
     `- ${rate}`,
-    `- One reply, typical: ${top.map(reply).join('; ')}.`,
-    'To estimate a task: count the replies it needs (each tool-using step of a long job is part of one reply, so think in turns the user would see) × the per-reply cost on the model it\'ll run on; long chats and big file reads sit at the dear end. Give a range, e.g. "about 5–10% of the session", and after big work say what it really took.',
+    ...(g.perStep.length
+      ? [`- Ten steps of work (a step = one round of tool calls): ${g.perStep.slice(0, 6).map(tenSteps).join('; ')}.`]
+      : []),
+    `- One reply, typical: ${top.map(reply).join('; ')}. Fine for a question; a job is many steps in one reply, so its reply costs far more.`,
+    'To estimate a job: call plan_usage with its parts (`job`): it works out the range from what such parts really took here. After big work, read the meter again and say what it really took.',
   ].join('\n');
 }
 
 /** The plan_usage tool's answer: every meter with its reset time, the pause and the queue, and the cost guide. */
-export function usageText(u: PlanUsage, now = Date.now(), guide?: CostGuide): string {
+export function usageText(
+  u: PlanUsage,
+  now = Date.now(),
+  guide?: CostGuide,
+  notes = '',
+  job?: { parts: JobPart[]; model?: string },
+): string {
   if (!u.meters.length) return 'No plan usage reading yet (the meter reads /usage shortly after start). Try again in a minute.';
   const rows = u.meters.map(
     (m) =>
@@ -92,7 +135,9 @@ export function usageText(u: PlanUsage, now = Date.now(), guide?: CostGuide): st
     `Claude plan usage${age}, times in this computer's local time:`,
     ...rows,
     ...extra,
+    ...(guide && job?.parts.length ? ['', jobEstimate(guide, job.parts, job.model)] : []),
     ...(guide ? ['', costGuideText(guide)] : []),
+    ...(notes ? ['', 'Your own rules of thumb from jobs done here (your note claude-plan):', notes] : []),
   ].join('\n');
 }
 

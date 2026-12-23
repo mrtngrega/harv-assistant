@@ -5,7 +5,7 @@ description: Turn a picture wish into a strong prompt before calling generate_im
 
 # Image prompt
 
-A picture model draws what the prompt **describes**, not what the user meant. "A cool wallpaper with my car" gives a random car in a random style; a prompt that names the subject, style, framing, light and colours gives the picture they had in mind. Harv's `generate_image` runs Google's Gemini on its website: about 25 s a picture, a daily limit on the free account. It can also change the user's own pictures: pass their paths as `images` (they go to Google, so only ones they gave you for this).
+A picture model draws what the prompt **describes**, not what the user meant. "A cool wallpaper with my car" gives a random car in a random style; a prompt that names the subject, style, framing, light and colours gives the picture they had in mind. Harv's `generate_image` runs Google's Gemini on its website: usually about 25 s a picture, up to a few minutes, a daily limit on the free account. It can also change the user's own pictures: pass their paths as `images` (they go to Google, so only ones they gave you for this).
 
 ## 1. Know the wish
 

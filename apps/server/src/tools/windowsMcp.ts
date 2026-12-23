@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,6 +25,8 @@ const PYTHON = join(VENV, 'Scripts', 'python.exe');
 const QUIET = fileURLToPath(new URL('./windows_mcp_quiet.py', import.meta.url));
 /** Lists the monitors in Windows-MCP's coordinates (windows_displays.py). */
 const DISPLAYS = fileURLToPath(new URL('./windows_displays.py', import.meta.url));
+/** Moves windows a shell command opens onto Harv's monitor (windows_pin.py). */
+const PIN_SCRIPT = fileURLToPath(new URL('./windows_pin.py', import.meta.url));
 
 /**
  * How the server is started. Its telemetry (PostHog, on unless told otherwise; it sends every
@@ -52,6 +54,41 @@ export function pinWindows(area: WorkArea | null): void {
   } catch {
     // No venv folder yet: nothing runs App.
   }
+}
+
+/** How long the watcher moves new windows, and how long a command waits for it to list the open ones. */
+const WATCH_SECONDS = 15;
+const READY_WAIT_MS = 3000;
+
+/**
+ * A shell command is about to start a program: for the next seconds, each window that opens elsewhere
+ * goes onto `area` (windows_pin.py; a real chat: Photos started by PowerShell stayed on
+ * the main monitor). Resolves once the open windows are listed (or after 3 s), so only new ones move.
+ */
+export function watchLaunch(area: WorkArea): Promise<void> {
+  if (!existsSync(PYTHON)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const child = spawn(PYTHON, ['-I', PIN_SCRIPT, 'watch', ...area.region.map(String), String(WATCH_SECONDS)], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const timer = setTimeout(resolve, READY_WAIT_MS);
+    let out = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString();
+      if (out.includes('ready')) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+    child.on('error', () => resolve());
+    child.on('close', () => {
+      clearTimeout(timer);
+      resolve();
+      const moved = /\{"moved".*\}/.exec(out)?.[0];
+      if (moved && moved !== '{"moved": []}') console.log(`[harv] moved onto Harv's monitor: ${moved}`);
+    });
+  });
 }
 
 /**

@@ -106,6 +106,11 @@ function useBackIn(at: number | null): string | null {
  * Drawn by `PresenceEngine` outside React; this only tells it what happens.
  */
 export function Presence({ tab }: { tab: Tab }) {
+  // Switched off (Settings › Appearance): not mounted at all, so nothing is drawn and no frame runs.
+  return useSettings().presence === false ? null : <Hammock tab={tab} />;
+}
+
+function Hammock({ tab }: { tab: Tab }) {
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const wrap = useRef<HTMLDivElement>(null);

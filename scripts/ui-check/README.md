@@ -27,6 +27,13 @@ Small scripts for looking at the running dashboard the way a person would, witho
 | `watch-shifts.mjs [width] [seconds]` | Watches the stats panel (`aside[aria-label^="System and plan"]`) while values tick and reports vertical layout shifts. |
 | `scroll-up.mjs [width]` | Scrolling up in a chat while a fake reply streams: touchpad-sized steps and mouse-wheel notches must stay where scrolled; back at the bottom it follows again. Exit 1 on a fail. |
 | `status-line.mjs [width]` | The status line above the command line, idle and during a fake turn. |
+| `claude-commands.mjs [--app]` | /clear, /restart and /exit in the Claude Code view, its screen after switching views, the X on an open view, the tokens in the meters. No plan use. |
+| `one-answer.mjs` | A reply the source check sends back reaches the chat once, checked (no browser; **uses the plan**: one Haiku reply). |
+| `takeback.mjs` | A queued message already with Claude is taken back and the next one still arrives (no browser; **uses the plan**: one Haiku reply). |
+| `models.mjs [opus sonnet haiku fable]` | After an SDK update: each model answers, and which real version ran (no browser; **uses the plan**: one short reply per model). |
+| `skill-gate.ts` | A command inside a skill's file reaches the gate's hook and a deny stops it (run with `npx tsx`; at most one short Haiku turn). |
+| `prompt-size.ts [--project Harv] [--out f]` | What every chat's system prompt carries, section by section (`npx tsx`; no model call). |
+| `claude-rate.ts <out> "<prompt>"` | What the meter charges for interactive Claude Code on one read-only job (`npx tsx`; **uses the plan**, ~6 points). The meter lags by minutes: wait until it stands still. |
 | `strip-align.mjs [width] [--app]` | The rows above the command line (fake background tasks + the status line): each piece's offset from its row's centre line, space above/below each band, start and end x. `--app` measures the Harv app (CDP 9444). |
 | `approval-card.mjs [width]` | A fake approval card in the log and over the Files view. |
 | `watchdog-toast.mjs [width]` | Fake watchdog alerts (a CPU hog warning, a Defender threat) as toasts. |

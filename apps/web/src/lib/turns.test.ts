@@ -21,8 +21,8 @@ describe('groupLines', () => {
     expect(shown.map((s) => (s.kind === 'steps' ? `steps:${s.lines.length}` : `${s.line.kind}:${s.head}`))).toEqual([
       'you:true',
       'steps:2',
-      'harv:true',
       'harv:false',
+      'harv:true',
     ]);
   });
 
@@ -31,10 +31,31 @@ describe('groupLines', () => {
     const shown = groupLines(lines, true, none);
     expect(shown.map((s) => (s.kind === 'line' ? `${s.line.kind}:${s.head}` : 'steps'))).toEqual([
       'you:true',
-      'harv:true',
+      'harv:false',
       'tool:true',
       'harv:true',
     ]);
+  });
+
+  // The user's report, 2026-12-19: the answer blended with what Harv said while working.
+  it('tells the answer from the words on the way', () => {
+    const looks = (lines: Line[], busy = false) =>
+      groupLines(lines, busy, none).flatMap((s) =>
+        s.kind === 'line' && s.line.kind === 'harv' ? [`${s.line.text.slice(0, 8)}:${s.look ?? 'answer'}`] : [],
+      );
+    const way = [L('you', 'fix it'), L('harv', 'On it.'), L('tool', 'Bash · ls'), L('harv', 'Testing.'), L('tool', 'Bash · t')];
+    expect(looks([...way, L('harv', 'Done.')])).toEqual(['On it.:mid', 'Testing.:mid', 'Done.:answer']);
+    // Still running: the last short words may be either, so they show as an answer until a step follows.
+    expect(looks([...way, L('harv', 'Now the')], true)).toEqual(['On it.:mid', 'Testing.:mid', 'Now the:answer']);
+    // Stopped after a step: the last words are all there is.
+    expect(looks(way)).toEqual(['On it.:mid', 'Testing.:answer']);
+    // A long answer stays one when a check adds to it; an answer with no steps after it too.
+    const long = 'The cause '.repeat(60);
+    expect(looks([L('you', 'why?'), L('harv', long), L('tool', 'WebFetch · x'), L('harv', 'It holds.')])).toEqual([
+      'The caus:answer',
+      'It holds:answer',
+    ]);
+    expect(looks([L('you', 'hi'), L('harv', 'Hello.')])).toEqual(['Hello.:answer']);
   });
 
   it('leaves held, failed and undoable steps out of the fold, and hides ToolSearch', () => {

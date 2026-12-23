@@ -325,3 +325,59 @@ describe('a chat that is replying when the window connects', () => {
     expect(fromSnapshot({ id: 'r2', title: 'y', lines: [] }).busy).toBe(false);
   });
 });
+
+// The speed round (2026-12-13): every streamed word was its own store change, re-rendering the chat panel,
+// the status line and the tab bar each time.
+describe('streamed text in frames', () => {
+  it('gathers the words of a frame into one change, written within ~33 ms', () => {
+    vi.useFakeTimers();
+    try {
+      const tabId = openTab();
+      applyChatEvent({ type: 'chat.started', tabId, model: 'Sonnet 5.5', effort: 'medium', auto: true, reason: 'test' });
+      const before = getChatState();
+      for (const w of ['One ', 'two ', 'three.']) applyChatEvent({ type: 'chat.delta', tabId, text: w });
+      expect(getChatState()).toBe(before);
+      vi.advanceTimersByTime(40);
+      expect(tab(tabId).lines.at(-1)?.text).toBe('One two three.');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('writes the gathered text before a tool line or the end, so the order stays', () => {
+    vi.useFakeTimers();
+    try {
+      const tabId = openTab();
+      applyChatEvent({ type: 'chat.started', tabId, model: 'Sonnet 5.5', effort: 'medium', auto: true, reason: 'test' });
+      applyChatEvent({ type: 'chat.delta', tabId, text: 'Looking.' });
+      applyChatEvent({ type: 'chat.tool', tabId, id: 'toolu_9', name: 'Read', detail: 'a.md' });
+      applyChatEvent({ type: 'chat.delta', tabId, text: 'Found it.' });
+      applyChatEvent({ type: 'chat.done', tabId, ok: true, stopped: false });
+      expect(tab(tabId).lines.map((l) => [l.kind, l.text])).toEqual([
+        ['harv', 'Looking.'],
+        ['tool', 'Read · a.md'],
+        ['harv', 'Found it.'],
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps two chats streaming at once apart', () => {
+    vi.useFakeTimers();
+    try {
+      const [a, b] = [openTab(), openTab()];
+      for (const id of [a, b])
+        applyChatEvent({ type: 'chat.started', tabId: id, model: 'Sonnet 5.5', effort: 'medium', auto: true, reason: 't' });
+      applyChatEvent({ type: 'chat.delta', tabId: a, text: 'A1 ' });
+      applyChatEvent({ type: 'chat.delta', tabId: b, text: 'B1 ' });
+      applyChatEvent({ type: 'chat.done', tabId: a, ok: true, stopped: false });
+      applyChatEvent({ type: 'chat.delta', tabId: b, text: 'B2' });
+      vi.advanceTimersByTime(40);
+      expect(tab(a).lines.at(-1)?.text).toBe('A1 ');
+      expect(tab(b).lines.at(-1)?.text).toBe('B1 B2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

@@ -205,6 +205,12 @@ export class ActionStore {
     return out;
   }
 
+  /** A chat's actions still pending or running (its reply was stopped in the middle of them). */
+  unfinished(tabId: string): string[] {
+    const rows = this.db.prepare("SELECT id FROM actions WHERE chat_id = ? AND status IN ('pending', 'running')").all(tabId);
+    return rows.map((r) => String(r.id));
+  }
+
   /** Actions still pending or running when Harv stopped can't finish any more. */
   markInterrupted(): void {
     this.db

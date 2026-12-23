@@ -58,6 +58,8 @@ export interface PillInput {
   unseenWarning?: boolean;
   /** The hold key (Ctrl+Alt+Space) is recording, or Whisper is hearing it (voice plan V1b). */
   listening?: 'recording' | 'hearing';
+  /** The face is switched off on this computer: only the microphone's sign is left. */
+  off?: boolean;
   still: boolean;
   now: number;
 }
@@ -86,6 +88,7 @@ export function pillState(i: PillInput): PillState | null {
       more: 0,
       tabId: '',
     };
+  if (i.off) return null;
   const waiting = i.tabs.filter((t) => i.approvals.some((a) => a.tabId === t.id) || (!t.busy && heldWaiting(t.lines) > 0));
   if (waiting.length) {
     const since = Math.min(...waiting.map((t) => waitingSince(t, i.approvals, i.now)));

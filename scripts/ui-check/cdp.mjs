@@ -23,6 +23,19 @@ mkdirSync(SHOTS, { recursive: true });
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+/** For a headless check: `window.__harvSocket` to hand the page made-up server messages; it never saves its layout or answers a card. */
+export const FAKE_SERVER = `(() => {
+  const Real = window.WebSocket;
+  window.WebSocket = function (...args) { const ws = new Real(...args); if (String(args[0]).endsWith('/ws')) window.__harvSocket = ws; return ws; };
+  window.WebSocket.prototype = Real.prototype;
+  Object.assign(window.WebSocket, { OPEN: 1, CLOSED: 3, CONNECTING: 0, CLOSING: 2 });
+  const send = Real.prototype.send;
+  Real.prototype.send = function (data) {
+    if (typeof data === 'string' && /"(ui.save|approval.answer)"/.test(data)) return;
+    return send.call(this, data);
+  };
+})();`;
+
 export async function launch({ width = 1500, height = 900, port = 9333, args = [], profile = 'chrome-profile' } = {}) {
   const chrome = spawn(
     CHROME,
@@ -89,6 +102,8 @@ async function connect(port, { width = 1500, height = 900, app = false, onClose 
   if (!app) await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 
   const api = {
+    /** The raw DevTools socket, for scripts that listen to events (Fetch, Network). */
+    ws,
     send,
     logs,
     sleep,

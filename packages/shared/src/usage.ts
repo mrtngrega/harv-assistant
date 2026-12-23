@@ -12,6 +12,8 @@ export interface PlanMeter {
   resetsAt: number | null;
   /** The server's reading: 'normal', 'warning', 'critical'. */
   severity: string;
+  /** New tokens (not the context read again) since this window began, on all the user's computers; absent for per-model meters and older servers. */
+  tokens?: number;
 }
 
 /** Harv's own tracking: the turns it ran (from the router's log). */

@@ -29,7 +29,7 @@ Reels, TikToks and shorts rarely have subtitles, and much of what they say is on
 3. Look at `sheet.jpg`; open single frames (`frame-NN-1m05s.jpg`, sharper) only where on-screen text matters and is too small on the sheet.
 4. Put what you found together: what is said, what is shown, and what is only shown (names, links, commands on screen count as much as speech).
 
-Needs ffmpeg (Windows: `winget install Gyan.FFmpeg`; Fedora: RPM Fusion's `ffmpeg`): if the script says it's missing, install it on Windows and say so; on Fedora it needs sudo, so ask the user to run it. A video that needs a login is refused: say so, never use browser cookies. Over 15 minutes it refuses too: use step 1.
+Needs ffmpeg (Windows: `winget install Gyan.FFmpeg`; Fedora: RPM Fusion's `ffmpeg`): if the script says it's missing, install it on Windows and say so; on Fedora it needs sudo, so run it with `terminal_run` and the user types only the password in the Terminal tab (persona rule 1). A video that needs a login is refused: say so, never use browser cookies. Over 15 minutes it refuses too: use step 1.
 
 ## 2. Answer from it
 

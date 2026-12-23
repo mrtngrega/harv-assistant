@@ -19,7 +19,12 @@ export async function runAlone(
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   const q = query({
     prompt,
-    options: { ...buildOptions(model, effort, abort, { chat }), persistSession: false, maxTurns: 40, includePartialMessages: false },
+    options: {
+      ...buildOptions(model, effort, abort, { chat }),
+      persistSession: false,
+      maxTurns: 40,
+      includePartialMessages: false,
+    },
   });
   let said = '';
   try {

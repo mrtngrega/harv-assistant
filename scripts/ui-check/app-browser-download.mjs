@@ -24,7 +24,7 @@ const invoke = (action, args = {}) =>
   app.eval(`window.__TAURI_INTERNALS__.invoke('browser', ${JSON.stringify({ action, ...args })}).then((v) => JSON.stringify(v))`, true);
 const list = async () => JSON.parse(await invoke('list'));
 // The chat store copy the page itself runs (Vite serves an edited one with ?t=).
-const chatStore = `(await import(performance.getEntriesByType('resource').map((e) => e.name).filter((n) => n.includes('/src/lib/chatStore.ts')).sort((a, b) => (b.includes('?t=') ? 1 : 0) - (a.includes('?t=') ? 1 : 0) || b.localeCompare(a))[0] ?? '/src/lib/chatStore.ts'))`;
+const chatStore = `(await window.__harvLib('chatStore'))`;
 
 const before = (await list()).downloads ?? [];
 const { id } = JSON.parse(await invoke('open', { url }));

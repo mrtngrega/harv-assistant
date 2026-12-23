@@ -1,6 +1,7 @@
 import { Presence } from './presence/Presence.tsx';
 import {
   lazy,
+  startTransition,
   Suspense,
   useEffect,
   useLayoutEffect,
@@ -50,6 +51,9 @@ const BAR_BUTTON = 'mb-1.5 h-8 text-[11px] tracking-wider';
 // The terminal (xterm) and the explorer load when first opened, keeping the dashboard's first load small.
 const TerminalView = lazy(() => retryImport(() => import('./tools/TerminalView.tsx')).then((m) => ({ default: m.TerminalView })));
 const Explorer = lazy(() => retryImport(() => import('./tools/explorer/Explorer.tsx')).then((m) => ({ default: m.Explorer })));
+
+/** Rows drawn at once when a chat opens; the rest follow after the first frame. */
+const FIRST_ROWS = 40;
 
 /** An element's width, kept up to date (0 until it's shown). `again` re-attaches when the element is swapped. */
 function useWidth(ref: RefObject<HTMLElement | null>, again: unknown): number {
@@ -227,7 +231,7 @@ export function ChatPanel() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       // Files and Browser too (the full review, U4); in the terminal Esc belongs to the terminal (its STOP stays below).
-      if (e.key !== 'Escape' || !active?.busy || inSettings || view === 'terminal') return;
+      if (e.key !== 'Escape' || !active?.busy || inSettings || view === 'terminal' || view === 'claude') return;
       // Esc that closes a menu, a dialog or a rename belongs to them.
       if (document.querySelector('[role="menu"], [role="dialog"]') || (e.target as HTMLElement).closest?.('[role="tablist"] input')) return;
       e.preventDefault();
@@ -384,6 +388,32 @@ export function ChatPanel() {
   useLayoutEffect(() => {
     toBottom();
   }, [activeId, hydrated]);
+  // A switch to a long chat drew all of it before the first frame (150–300 ms for 160–265 rows, 2026-12-13):
+  // the newest rows come first, the older ones right after that frame, and the log keeps its distance from the bottom.
+  const [drawnAll, setDrawnAll] = useState<string | null>(null);
+  const heightBefore = useRef(0);
+  const whole = drawnAll === activeId || shown.length <= FIRST_ROWS;
+  const drawn = whole ? shown : shown.slice(-FIRST_ROWS);
+  const partial = drawn.length < shown.length;
+  useEffect(() => {
+    if (!partial) return;
+    const id = activeId;
+    const frame = requestAnimationFrame(() =>
+      setTimeout(() => {
+        heightBefore.current = logRef.current?.scrollHeight ?? 0;
+        startTransition(() => setDrawnAll(id));
+      }),
+    );
+    return () => cancelAnimationFrame(frame);
+  }, [partial, activeId]);
+  useLayoutEffect(() => {
+    const el = logRef.current;
+    if (!el || drawnAll !== activeId || !heightBefore.current) return;
+    if (stuck.current) el.scrollTop = el.scrollHeight;
+    else el.scrollTop += el.scrollHeight - heightBefore.current;
+    heightBefore.current = 0;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only when the rest is drawn
+  }, [drawnAll]);
   useEffect(() => {
     if (lastLine?.kind === 'you') stuck.current = true;
     if (stuck.current) toBottom();
@@ -690,10 +720,12 @@ export function ChatPanel() {
           </div>
         ) : active && view === 'browser' ? (
           <BrowserView />
-        ) : active && view === 'terminal' ? (
-          <ErrorBoundary key={`t-${active.id}`} label="terminal">
-            <Suspense fallback={<p className="m-auto text-muted">Starting the terminal…</p>}>
-              <TerminalView key={active.id} chatId={active.id} />
+        ) : active && (view === 'terminal' || view === 'claude') ? (
+          <ErrorBoundary key={`${view}-${active.id}`} label={view === 'claude' ? 'Claude Code' : 'terminal'}>
+            <Suspense
+              fallback={<p className="m-auto text-muted">{view === 'claude' ? 'Starting Claude Code…' : 'Starting the terminal…'}</p>}
+            >
+              <TerminalView key={active.id} chatId={active.id} claude={view === 'claude'} />
             </Suspense>
           </ErrorBoundary>
         ) : active && view === 'files' ? (
@@ -740,7 +772,7 @@ export function ChatPanel() {
                   )}
                 </p>
               ) : (
-                shown.map((s) =>
+                drawn.map((s) =>
                   s.kind === 'steps' ? (
                     <StepsRow key={s.id} lines={s.lines} seconds={s.seconds} />
                   ) : (
@@ -748,6 +780,7 @@ export function ChatPanel() {
                       key={s.line.id}
                       line={s.line}
                       head={s.head}
+                      look={s.look}
                       waits={isHeld(s.line) && s.line.at > lastYouAt}
                       onHarder={!active.busy && s.line.id === lastReplyId ? () => chat.harder(active.id) : undefined}
                     />
@@ -772,69 +805,47 @@ export function ChatPanel() {
         {!nonChat && active?.queued && active.queued.length > 0 && (
           // The same band and rows as everything else above the command line (strip.ts), so it lines up with them.
           <div aria-label="Queued messages" className={`${STRIP_BAND} flex flex-col`}>
-            {active.queued.map((q) =>
-              q.handed ? (
-                // Already with Claude: it reads it after the step it's on, so it can't be edited or removed now.
-                <div
-                  key={q.id}
-                  className={STRIP_ROW}
-                  title="Already with Harv: he reads it after the step he's on, so it can't be edited or removed any more"
+            {active.queued.map((q) => (
+              <div key={q.id} className={STRIP_ROW}>
+                <span aria-hidden="true" className={`${STRIP_GLYPH} ${q.handed ? 'text-accent' : 'text-faint'}`}>
+                  ›
+                </span>
+                <span
+                  className={`w-16 flex-none ${q.handed ? 'text-accent' : 'text-faint'}`}
+                  title={q.handed ? 'With Harv: he reads it after the step he’s on' : 'Harv reads it at his next step'}
                 >
-                  <span aria-hidden="true" className={`${STRIP_GLYPH} text-accent`}>
-                    ›
-                  </span>
-                  <span className="w-16 flex-none text-accent">with Harv</span>
-                  <span className="min-w-0 flex-1 truncate text-muted">{q.text || q.files?.join(', ')}</span>
-                  <button
-                    type="button"
-                    onClick={() => chat.sendNow(active.id, q.id)}
-                    title="Stop the current step and reply to this now"
-                    className={`${STRIP_ACTION} border border-accent/50 text-accent hover:bg-accent/15`}
-                  >
-                    send now
-                  </button>
-                  {/* Where the other rows' × sits: their "send now" buttons line up. */}
-                  <span aria-hidden="true" className="w-6 flex-none" />
-                </div>
-              ) : (
-                <div key={q.id} className={STRIP_ROW}>
-                  <span aria-hidden="true" className={`${STRIP_GLYPH} text-faint`}>
-                    ›
-                  </span>
-                  <span className="w-16 flex-none text-faint" title="Harv reads it at his next step">
-                    queued
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      chat.editQueued(active.id, q.id);
-                      inputRef.current?.focus();
-                    }}
-                    title="Edit: takes it back into the input (↑ in an empty input does too)"
-                    className="h-6 min-w-0 flex-1 cursor-pointer truncate rounded text-left leading-6 text-muted hover:text-ink"
-                  >
-                    {q.text || q.files?.join(', ')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => chat.sendNow(active.id, q.id)}
-                    title="Stop the current reply and send this now"
-                    className={`${STRIP_ACTION} border border-accent/50 text-accent hover:bg-accent/15`}
-                  >
-                    send now
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => chat.unqueue(active.id, q.id)}
-                    aria-label="Remove queued message"
-                    title="Remove"
-                    className={`${STRIP_ACTION} ${STRIP_QUIET}`}
-                  >
-                    <Icon name="close" size={12} className="block" />
-                  </button>
-                </div>
-              ),
-            )}
+                  {q.handed ? 'with Harv' : 'queued'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    chat.editQueued(active.id, q.id);
+                    inputRef.current?.focus();
+                  }}
+                  title="Edit: takes it back into the input (↑ in an empty input does too)"
+                  className="h-6 min-w-0 flex-1 cursor-pointer truncate rounded text-left leading-6 text-muted hover:text-ink"
+                >
+                  {q.text || q.files?.join(', ')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => chat.sendNow(active.id, q.id)}
+                  title="Stop the current reply and send this now"
+                  className={`${STRIP_ACTION} border border-accent/50 text-accent hover:bg-accent/15`}
+                >
+                  send now
+                </button>
+                <button
+                  type="button"
+                  onClick={() => chat.unqueue(active.id, q.id)}
+                  aria-label="Remove queued message"
+                  title="Remove"
+                  className={`${STRIP_ACTION} ${STRIP_QUIET}`}
+                >
+                  <Icon name="close" size={12} className="block" />
+                </button>
+              </div>
+            ))}
           </div>
         )}
 
@@ -875,7 +886,7 @@ export function ChatPanel() {
             <button
               type="button"
               onClick={() => chat.stop(active.id)}
-              title={view === 'terminal' ? 'Stop Harv' : 'Stop Harv (Esc)'}
+              title={view === 'terminal' || view === 'claude' ? 'Stop Harv' : 'Stop Harv (Esc)'}
               aria-label="Stop"
               className="flex h-5 flex-none cursor-pointer items-center rounded-md bg-warn px-2 text-[11px] leading-none font-semibold text-[#0f1620]"
             >
@@ -958,7 +969,7 @@ export function ChatPanel() {
                   }
                 }
                 // ↑ in an empty input takes the newest queued message back to edit.
-                const editable = active?.queued?.filter((q) => !q.handed) ?? [];
+                const editable = active?.queued ?? [];
                 if (e.key === 'ArrowUp' && !draft && pending.length === 0 && active && editable.length) {
                   e.preventDefault();
                   chat.editQueued(active.id, editable.at(-1)!.id);

@@ -33,7 +33,7 @@ export interface QueuedMessage {
   files?: string[];
   /** The files themselves, so the message can be taken back into the input to edit. */
   attachments?: Attachment[];
-  /** Already handed to Claude: it goes in at the running reply's next step and can't be edited or removed any more. */
+  /** Already handed to Claude: it goes in at the running reply's next step. Editing or removing it asks Claude for it back first (`chat.tookBack`). */
   handed?: boolean;
 }
 
@@ -85,6 +85,8 @@ export interface ChatUsage {
   durationMs: number;
   /** The turn's notional API cost in USD (Claude Code's estimate; nothing is billed): what plan usage tracks best. */
   costUsd?: number;
+  /** How many times Claude was called for it (each round of tool calls is one): what a long job costs grows with these. */
+  steps?: number;
 }
 
 /** `thinking`: a summary of what Claude thought before answering (shown folded, like Claude Code's). */
@@ -231,6 +233,8 @@ export type ChatServerMessage =
   | { type: 'chat.context'; tabId: string; tokens: number }
   /** Final text of one assistant message (replaces the streamed text). */
   | { type: 'chat.assistant'; tabId: string; text: string }
+  /** The answer being shown goes back for checking: it leaves the screen, and the checked one follows. */
+  | { type: 'chat.retract'; tabId: string }
   | { type: 'chat.tool'; tabId: string; id: string; name: string; detail: string }
   /** One stretch of thinking finished: its summary and how long it took. */
   | { type: 'chat.thinking'; tabId: string; text: string; seconds: number }
@@ -250,6 +254,8 @@ export type ChatServerMessage =
   | { type: 'chat.renamed'; tabId: string; title: string }
   /** The messages waiting in a chat for its turn to end (the whole list, replacing the last one). */
   | { type: 'chat.queued'; tabId: string; items: QueuedMessage[] }
+  /** The answer to `chat.unqueue` for a message Claude already had: given back (`ok`), or already read. */
+  | { type: 'chat.tookBack'; tabId: string; id: string; ok: boolean }
   /** A chat's slash commands changed (its session started, or found new skills). */
   | { type: 'chat.commands'; tabId: string; commands: SlashCommandInfo[] }
   /** A chat's background tasks (the whole list, replacing the last one). */

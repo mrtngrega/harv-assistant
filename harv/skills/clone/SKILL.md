@@ -22,7 +22,7 @@ Everything lives in the project's `clone/` folder; each phase reads what the las
 1. **Recon**: map the original. → [references/recon.md](references/recon.md)
    Done when `clone/recon.md` has every source with a URL, every screen with its states, every flow, the data model with confidence marks, and `clone/features.csv` has every feature with a priority and the out-of-scope list.
 2. **Scope and plan**: agree the first version with the user, then the stack, data and milestones. → [references/plan.md](references/plan.md)
-   Done when the user has said yes to the scope (which features, which target: web, desktop, phone) **and** to `clone/plan.md`. This is the one stop where you wait: the build starts on their "go".
+   Done when the user has said yes to the scope (which features, which target: web, desktop, phone) **and** to `clone/plan.md`. You wait for their "go" twice: before recon starts (what it will cost of the plan), and here, before the build.
 3. **Design**: the clone's own look as tokens and components. → [references/design.md](references/design.md)
    Done when `clone/design/tokens.json` passes `contrast.py` with zero failures and the primitives render on one page you have screenshotted and looked at.
 4. **Build**: milestone by milestone, vertical slice first. → [references/build.md](references/build.md)

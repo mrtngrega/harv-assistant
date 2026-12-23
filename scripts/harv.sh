@@ -37,6 +37,14 @@ server='http://127.0.0.1:4317'
 mkdir -p "$logs"
 # Node and Claude Code installed per user (~/.local) aren't on the PATH of a desktop shortcut.
 export PATH="$HOME/.local/opt/node/bin:$HOME/.local/bin:$PATH"
+# Started over SSH, Harv had no display: an X11 app it opened (Discord) quit with "Missing X server"
+# (2026-12-13). The desktop session's own values, when it runs and this shell has none.
+for var in DISPLAY WAYLAND_DISPLAY XAUTHORITY; do
+  if [ -z "${!var:-}" ]; then
+    value="$(systemctl --user show-environment 2>/dev/null | sed -n "s/^$var=//p")"
+    [ -n "$value" ] && export "$var=$value"
+  fi
+done
 
 log() { echo "$(date +%Y-%m-%dT%H:%M:%S) [$$] $*" >> "$logs/harv-script.log"; }
 

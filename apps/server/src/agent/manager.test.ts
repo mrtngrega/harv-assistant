@@ -105,6 +105,15 @@ class FakeSession {
     return true;
   }
 
+  /** Handed messages Claude has read already: they no longer come back. */
+  read = new Set<string>();
+  async takeBack(id: string) {
+    return !this.read.has(id);
+  }
+  paceNote() {
+    return '';
+  }
+
   /** The reply starts a tool. */
   tool() {
     this.toolRunning = true;
@@ -308,6 +317,17 @@ describe('chat names', () => {
     await vi.waitFor(() => expect(store.title('m')).toBe('Greeting'));
     expect(classify).toHaveBeenCalledTimes(1);
     FakeSession.all.get('m')!.finish();
+  });
+
+  // 2026-12-13: "rename this chat to little micra" got "I have no tool for it".
+  it('Harv renames his chat like the user does, and AUTO keeps that name', async () => {
+    const { chats, store, sent } = setup();
+    await chats.send('nut', 'what wheel nut fits a 1998 Micra', 'sonnet', 'medium');
+    const models = (FakeSession.all.get('nut')!.mode as { models?: { rename?: (tab: string, title: string) => string } }).models!;
+    expect(models.rename!('nut', 'little micra')).toMatch(/"little micra"/);
+    expect(store.title('nut')).toBe('little micra');
+    expect(store.titleLocked('nut')).toBe(true);
+    expect(sent.some((m) => m.type === 'chat.renamed' && m.tabId === 'nut' && m.title === 'little micra')).toBe(true);
   });
 
   it('saves a name given to a tab before its first message', () => {
@@ -890,6 +910,56 @@ describe('scheduled tasks (docs/PLAN.md §6s C4)', () => {
     expect(last.text).toBe('[Scheduled task "Morning news", late: it was due while Harv was off] Tell me the news');
   });
 
+  // 2026-12-13 chat review: 16 checks every 5 min each re-read the ~420k-token photos chat.
+  it('a check with its own session runs without the chat, sees its last answers, and the chat hears it next turn', async () => {
+    const { chats, store } = setup();
+    await chats.send('ph', 'download my iCloud originals', 'sonnet', 'medium');
+    FakeSession.all.get('ph')!.finish();
+    await settle();
+    const prompts: string[] = [];
+    let n = 280;
+    chats.alone = async (prompt) => {
+      prompts.push(prompt);
+      return { text: `Downloaded ${(n += 100)} of 595 files.` };
+    };
+    const task = { tabId: 'ph', title: 'iCloud check', prompt: 'Count the downloaded files.', ownSession: true };
+    await chats.runScheduled(task, false);
+    await chats.runScheduled(task, false);
+    // The chat's own session got no turn for it.
+    expect(FakeSession.all.get('ph')!.sent).toHaveLength(1);
+    expect(prompts[0]).not.toMatch(/What this check said/);
+    expect(prompts[1]).toMatch(/What this check said the last time.*\n- Downloaded 380 of 595 files\./);
+    const lines = store.snapshot('ph')!.lines;
+    expect(lines.at(-1)).toMatchObject({ kind: 'harv', text: 'Downloaded 480 of 595 files.', tag: 'sonnet·medium' });
+    // The next real turn hears what the checks said.
+    await chats.send('ph', 'status?', 'sonnet', 'medium');
+    const told = JSON.stringify(FakeSession.all.get('ph')!.sent.at(-1)!.content);
+    expect(told).toMatch(/scheduled check \\"iCloud check\\" ran in a session of its own.*480 of 595/);
+  });
+
+  // 2026-12-20: "if it worked, stay quiet", and Harv reported the backup anyway.
+  it('a quiet check leaves a small line, no reply, and nothing for the next turn', async () => {
+    const { chats, store } = setup();
+    await chats.send('ph3', 'back up my drive every week', 'sonnet', 'medium');
+    FakeSession.all.get('ph3')!.finish();
+    await settle();
+    chats.alone = async () => ({ text: 'QUIET.' });
+    await chats.runScheduled({ tabId: 'ph3', title: 'Backup', prompt: 'Run it; if it worked, stay quiet.', ownSession: true }, false);
+    expect(store.snapshot('ph3')!.lines.at(-1)).toMatchObject({ kind: 'notice', text: '“Backup” ran: nothing to report.' });
+    await chats.send('ph3', 'hi', 'sonnet', 'medium');
+    expect(JSON.stringify(FakeSession.all.get('ph3')!.sent.at(-1)!.content)).not.toMatch(/QUIET/);
+  });
+
+  it('a check whose own session fails runs as a normal turn', async () => {
+    const { chats } = setup();
+    await chats.send('ph2', 'watch the copy', 'sonnet', 'medium');
+    FakeSession.all.get('ph2')!.finish();
+    await settle();
+    chats.alone = async () => ({ error: 'error_max_turns' });
+    await chats.runScheduled({ tabId: 'ph2', title: 'Copy check', prompt: 'Is it done?', ownSession: true }, false);
+    expect(FakeSession.all.get('ph2')!.sent).toHaveLength(2);
+  });
+
   it('makes a new chat when the old one is gone, and every window shows it', async () => {
     const { chats, store, sent } = setup();
     await chats.runScheduled({ tabId: 'gone', title: 'Check build', prompt: 'Is it green?' }, false);
@@ -1023,9 +1093,12 @@ describe('queued messages go in mid-reply, like Claude Code (docs/PLAN.md §6ac)
     session.tool();
     expect(session.folds).toMatchObject([{ content: 'also check the logs' }]);
     expect(queued(sent, 'q1')[0]!.handed).toBe(true);
-    // Handed over: it can't be removed any more.
-    chats.unqueue('q1', queued(sent, 'q1')[0]!.id);
+    // Claude has read it already: it can't be taken back, and the dashboard hears so.
+    const id = queued(sent, 'q1')[0]!.id;
+    session.read.add(id);
+    await chats.unqueue('q1', id);
     expect(queued(sent, 'q1')).toHaveLength(1);
+    expect(sent.at(-1)).toEqual({ type: 'chat.tookBack', tabId: 'q1', id, ok: false });
     expect(session.busy).toBe(true);
 
     session.take(session.folds[0]!.id);
@@ -1036,6 +1109,40 @@ describe('queued messages go in mid-reply, like Claude Code (docs/PLAN.md §6ac)
     await settle();
     // It ran inside the reply: nothing is sent again after it.
     expect(session.sent).toHaveLength(1);
+  });
+
+  // The user's report, 2026-12-17: edit queued messages like in Claude Code, also once Claude has them.
+  it('takes a handed message back to edit or remove, and the rest of the queue goes on', async () => {
+    const { chats, sent } = setup();
+    await chats.send('qb', 'start the job', 'sonnet', 'medium');
+    const session = FakeSession.all.get('qb')!;
+    await chats.send('qb', 'make it bleu', 'sonnet', 'medium');
+    await chats.send('qb', 'and bigger', 'sonnet', 'medium');
+    session.tool();
+    const [first, second] = queued(sent, 'qb');
+    expect(first!.handed && second!.handed).toBe(true);
+    await chats.unqueue('qb', first!.id);
+    expect(sent.find((m) => m.type === 'chat.tookBack')).toEqual({ type: 'chat.tookBack', tabId: 'qb', id: first!.id, ok: true });
+    expect(queued(sent, 'qb').map((q) => q.text)).toEqual(['and bigger']);
+    session.take(second!.id);
+    expect(youLines(sent, 'qb')).toEqual(['and bigger']);
+  });
+
+  it('a message taken back after the reply ended lets the one behind it run', async () => {
+    const { chats, sent } = setup();
+    await chats.send('qc', 'start the job', 'sonnet', 'medium');
+    const session = FakeSession.all.get('qc')!;
+    await chats.send('qc', 'skip the tests', 'sonnet', 'medium');
+    session.tool();
+    await chats.send('qc', '/opus then the docs', 'sonnet', 'medium');
+    const handed = queued(sent, 'qc')[0]!;
+    session.finish();
+    await settle();
+    expect(session.sent).toHaveLength(1);
+    await chats.unqueue('qc', handed.id);
+    await settle();
+    expect(queued(sent, 'qc')).toEqual([]);
+    expect(session.sent).toHaveLength(2);
   });
 
   // The user's report, 2026-11-27: a message "with Harv" had no "send now" while a long step ran.

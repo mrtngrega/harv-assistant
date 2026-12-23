@@ -93,7 +93,6 @@ export function sentencesOf(text: string): string[] {
 }
 
 const store = createStore({ speaking: false });
-export const useSpeaking = store.use;
 export const subscribeSpeaking = store.subscribe;
 export const isSpeaking = () => store.get().speaking;
 

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from 'n
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
+  TERMINAL_CURSORS,
   BACKDROPS,
   COMPACT_ROWS,
   DEFAULT_SETTINGS,
@@ -89,7 +90,11 @@ export function cleanSettings(raw: Raw, base: HarvSettings = DEFAULT_SETTINGS): 
     backupMaxGb: num(raw.backupMaxGb, 1, 100, base.backupMaxGb),
     motion: bool(raw.motion, base.motion),
     noticeSound: bool(raw.noticeSound, base.noticeSound),
+    presence: bool(raw.presence, base.presence),
     noticeVolume: num(raw.noticeVolume, 0, 100, base.noticeVolume),
+    terminalSize: num(raw.terminalSize, 10, 20, base.terminalSize),
+    terminalGlass: typeof raw.terminalGlass === 'boolean' ? raw.terminalGlass : base.terminalGlass,
+    terminalCursor: TERMINAL_CURSORS.find((c) => c === raw.terminalCursor) ?? base.terminalCursor,
     accent: typeof raw.accent === 'string' && /^#[0-9a-f]{6}$/i.test(raw.accent) ? raw.accent.toUpperCase() : base.accent,
     backgroundBlur: num(raw.backgroundBlur, 0, 30, base.backgroundBlur),
     scrim: num(raw.scrim, 0, 90, base.scrim),

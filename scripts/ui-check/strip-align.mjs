@@ -6,26 +6,25 @@
 //          open); fake server messages go to its own WebSocket: nothing reaches Harv, no plan usage.
 //        node scripts/ui-check/strip-align.mjs --app     the Harv app on CDP port 9444: fake tasks go only
 //          to the app's own chat store and are cleared at the end; the status line stays as it is.
-import { attach, launch } from './cdp.mjs';
+import { attach, launch, FAKE_SERVER } from './cdp.mjs';
 
 const inApp = process.argv.includes('--app');
 const width = Number(process.argv.find((a) => /^\d+$/.test(a)) ?? 1326);
 const page = inApp ? await attach({ port: 9444 }) : await launch({ width, height: 718 });
 
-const storeUrl = `performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/lib/chatStore.ts'))`;
 if (!inApp) {
   await page.send('Page.addScriptToEvaluateOnNewDocument', {
-    source: `(() => {
-    const Real = window.WebSocket;
-    window.WebSocket = function (...args) { const ws = new Real(...args); if (String(args[0]).endsWith("/ws")) window.__harvSocket = ws; return ws; };
-    window.WebSocket.prototype = Real.prototype;
-    Object.assign(window.WebSocket, { OPEN: 1, CLOSED: 3, CONNECTING: 0, CLOSING: 2 });
-  })();`,
+    source: FAKE_SERVER,
   });
   await page.goto('http://127.0.0.1:4316/');
   for (let i = 0; i < 40 && !(await page.eval('typeof window.__harvSocket?.onmessage === "function"')); i++) await page.sleep(250);
 }
-const tabId = await page.eval(`import(${storeUrl}).then((m) => m.getChatState().activeId)`);
+const tabId = await page.eval(`window.__harvLib('chatStore').then((m) => m.getChatState().activeId)`);
+// The tab may show its terminal or Claude Code; a headless page switches only for itself.
+if (!inApp) {
+  await page.eval(`window.__harvLib('chatStore').then((m) => (m.chat.setView(${JSON.stringify(tabId)}, 'chat'), true))`);
+  await page.sleep(600);
+}
 if (!(await page.eval(`!!document.querySelector('[role=status][aria-label^="Harv is"]')`))) {
   console.log('No status line: open a chat in Harv and run this again.');
   if (!inApp) await page.close();
@@ -34,7 +33,7 @@ if (!(await page.eval(`!!document.querySelector('[role=status][aria-label^="Harv
 // The app: straight into its store (its socket is real). Headless: through the page's socket, like the server.
 const fake = (msg) =>
   inApp
-    ? page.eval(`import(${storeUrl}).then((m) => (m.applyChatEvent(${JSON.stringify({ tabId, ...msg })}), true))`)
+    ? page.eval(`window.__harvLib('chatStore').then((m) => (m.applyChatEvent(${JSON.stringify({ tabId, ...msg })}), true))`)
     : page.eval(`(window.__harvSocket.onmessage({ data: ${JSON.stringify(JSON.stringify({ tabId, ...msg }))} }), true)`);
 
 const now = Date.now();

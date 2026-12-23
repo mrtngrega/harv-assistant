@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { getSettings, updateSettings, useProjects, useSettings } from '../lib/useHarvSocket.ts';
 import { HISTORY_QUERY_MAX, type HistoryItem, type Project } from '@harv/shared';
-import { chat, useChat, useHistory } from '../lib/chatStore.ts';
+import { chat, useChatSelect, useHistory } from '../lib/chatStore.ts';
 import { Icon } from './tools/explorer/icons.tsx';
 
 const DAY = 86_400_000;
 /** The marker column at the start of every row (2026-11-10: titles started at three different edges). */
 const MARK = 'flex w-3 flex-none items-center justify-center';
-/** The Projects and Pinned headers: accent caps with a rule after them, so they stand out; the day groups stay plain (the user, 2026-12-05). */
+/** The Projects, Pinned and Chats headers: accent caps with a rule after them, so they stand out; the day groups stay plain (the user, 2026-12-05). */
 const SECTION =
   'flex items-center gap-2 px-2 pt-2 pb-1 text-[10.5px] font-semibold tracking-[1.5px] text-accent uppercase after:order-1 after:h-px after:flex-1 after:bg-accent/25';
 
@@ -59,7 +59,16 @@ function HistoryRow({ item, active, pinned = false }: { item: HistoryItem; activ
         className="flex min-h-9 min-w-0 flex-1 cursor-pointer items-center gap-1.5 px-2 py-1 text-left text-xs"
       >
         {/* One marker column for every row (open dot, project icon), so all titles start at one edge. */}
-        <span className={MARK}>{item.open && <span aria-label="open" className="size-1.5 rounded-full bg-accent/70" />}</span>
+        <span className={MARK}>
+          {/* A pinned chat's marker is a pin, bright while the chat is open. */}
+          {pinned ? (
+            <span aria-label={item.open ? 'open' : undefined} className={item.open ? 'text-accent' : 'text-faint/60'}>
+              <Icon name="pin" size={12} />
+            </span>
+          ) : (
+            item.open && <span aria-label="open" className="size-1.5 rounded-full bg-accent/70" />
+          )}
+        </span>
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="truncate">{item.title}</span>
           {item.snippet && <span className="truncate text-[11px] text-faint">{item.snippet}</span>}
@@ -94,10 +103,9 @@ function togglePin(id: string) {
  * Clicking it goes to the project's open tab, else its latest chat, else a new chat in it.
  */
 function ProjectRow({ project, latest, active }: { project: Project; latest?: HistoryItem; active: boolean }) {
-  const { tabs } = useChat();
+  const tabId = useChatSelect((s) => s.tabs.find((t) => t.projectId === project.id)?.id);
   const open = () => {
-    const tab = tabs.find((t) => t.projectId === project.id);
-    if (tab) chat.setActive(tab.id);
+    if (tabId) chat.setActive(tabId);
     else if (latest) chat.openFromHistory(latest.id);
     else chat.setProject(chat.newTab(), project.id);
   };
@@ -122,7 +130,8 @@ export function HistorySidebar() {
   const open = historyOpen;
   const setOpen = (on: boolean) => updateSettings({ historyOpen: on });
   const { items, query } = useHistory();
-  const { activeId, tabs } = useChat();
+  const activeId = useChatSelect((s) => s.activeId);
+  const activeProject = useChatSelect((s) => s.tabs.find((t) => t.id === s.activeId)?.projectId);
   const { list: projects } = useProjects();
   const [draft, setDraft] = useState(query);
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -162,7 +171,6 @@ export function HistorySidebar() {
     .sort((a, b) => (latest.get(b.id)?.updatedAt ?? 0) - (latest.get(a.id)?.updatedAt ?? 0) || a.name.localeCompare(b.name));
   // A search shows its projects even when the section is folded.
   const showProjects = !projectsFolded || !!q;
-  const activeProject = tabs.find((t) => t.id === activeId)?.projectId;
 
   return (
     <nav
@@ -207,11 +215,17 @@ export function HistorySidebar() {
           </div>
         )}
         {pinned.length > 0 && (
-          <div className="flex flex-col gap-0.5">
+          <div className="flex flex-col gap-0.5 pt-2">
             <div className={SECTION}>Pinned</div>
             {pinned.map((item) => (
               <HistoryRow key={item.id} item={item} active={item.id === activeId} pinned />
             ))}
+          </div>
+        )}
+        {/* Set apart from the pinned chats, which looked like one list with these (the user, 2026-12-23). */}
+        {groups.length > 0 && (pinned.length > 0 || shownProjects.length > 0) && (
+          <div className="pt-2">
+            <div className={SECTION}>Chats</div>
           </div>
         )}
         {groups.length === 0

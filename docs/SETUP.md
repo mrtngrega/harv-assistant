@@ -32,7 +32,7 @@ git remote rename origin upstream
 gh repo create my-harv --private --source . --remote origin --push
 ```
 
-Updates: `git pull upstream main` (or ask Claude Code to "update Harv from upstream" and it merges them into your changes). To send a change back, push that branch to a public fork and open a pull request.
+Updates: `git pull upstream main` (or ask Claude Code to "update Harv from upstream" and it merges them into your changes). Then `npm install`, restart Harv (Settings › This computer › Startup › Restart Harv), and when a release note says the app changed, `npm run app` and run the new installer. To send a change back, push that branch to a public fork and open a pull request.
 
 ## 3. Install, check, build
 
@@ -71,5 +71,5 @@ All of them can be added later: run the setup again and ask for the one you want
 - **A chat says it refuses to run (`apiKeySource`):** an API key is set somewhere in your environment. Remove it and restart Harv.
 - **`npm install` stops at "install scripts blocked":** a new package wants to run a script. Look at what it does, then `npm install-scripts approve <package>`.
 - **The app build fails at linking:** the C++ build tools are missing (`link.exe` not found). Install the VCTools workload above.
-- **No temperatures or fans:** LibreHardwareMonitor isn't running as admin, or its web server is off. Settings › Startup shows the sensors' state, with "Start sensors".
+- **No temperatures or fans:** LibreHardwareMonitor isn't running as admin, or its web server is off. Settings › This computer › Startup shows the sensors' state, with "Start sensors".
 - **Anything else:** open Claude Code here and describe it. `CLAUDE.md` and `docs/GOTCHAS.md` hold the known traps, and the `diagnose` skill finds causes.

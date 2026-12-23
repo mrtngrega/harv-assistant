@@ -18,7 +18,7 @@ for (let i = 0; i < 3; i++) {
 // Show the Browser view in the active chat.
 const tabId = JSON.parse(
   await app.eval(
-    `import('/src/lib/chatStore.ts').then((m) => { const id = m.chat.ensureTab(); m.chat.setView(id, 'browser'); return JSON.stringify(id); })`,
+    `window.__harvLib('chatStore').then((m) => { const id = m.chat.ensureTab(); m.chat.setView(id, 'browser'); return JSON.stringify(id); })`,
     true,
   ),
 );
@@ -66,7 +66,7 @@ await drag(b, b, false);
 await check('dropped on itself: no change', [a, b, c]);
 
 for (const id of opened) await invoke('close', { id }).catch(() => {});
-await app.eval(`import('/src/lib/chatStore.ts').then((m) => { m.chat.setView(${JSON.stringify(tabId)}, 'chat'); return 'ok'; })`, true);
+await app.eval(`window.__harvLib('chatStore').then((m) => { m.chat.setView(${JSON.stringify(tabId)}, 'chat'); return 'ok'; })`, true);
 console.log(ok ? 'all good' : 'FAILED');
 await app.close();
 process.exit(ok ? 0 : 1);

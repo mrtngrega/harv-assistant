@@ -39,6 +39,7 @@ import {
   desktopRisk,
   typesUnseen,
   isDesktopTool,
+  launchesProgram,
   namesAMonitor,
   parseSnapshot,
   pointsOf,
@@ -67,6 +68,7 @@ const PLAN_SAFE_HARV = [
   'harv_db',
   'list_scheduled',
   'terminal_read',
+  'claude_code_read',
   'browser_open',
   'browser_snapshot',
   'browser_scroll',
@@ -98,6 +100,8 @@ export interface GateHooks {
   attachedOf?: (tabId: string) => string[];
   /** A chat went into plan mode (Claude's EnterPlanMode, /plan) or out of it (the user approved the plan). */
   onPlanMode?: (tabId: string, on: boolean) => void;
+  /** A helper or job this chat's reply started is still at work in the background. */
+  helpersRunning?: (tabId: string) => boolean;
   /** The monitor desktop control works on (docs/PLAN.md §6t item 1), when there's one to keep to. */
   desktopArea?: () => WorkArea | null;
   /**
@@ -110,6 +114,11 @@ export interface GateHooks {
    * (windows_mcp_quiet.py), or stays where it opens with null (one monitor, or the message named another).
    */
   desktopPin?: (area: WorkArea | null) => void;
+  /**
+   * A shell command that starts a program is about to run: the windows it opens in the next seconds go
+   * onto this monitor (windows_pin.py). Resolves once the open windows are listed, so they stay put.
+   */
+  desktopWatch?: (area: WorkArea) => Promise<void>;
   /**
    * What the user typed in a chat, oldest first, from the saved history: on either computer and before a
    * restart (no hand-offs or scheduled turns). Without it, only what reached this gate since it started.
@@ -126,6 +135,10 @@ type Decision = {
 const allow = (updatedInput?: Record<string, unknown>): HookJSONOutput => ({
   hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'allow', ...(updatedInput ? { updatedInput } : {}) },
 });
+
+/** What a PreToolUse answer decided. */
+const decisionOf = (out: HookJSONOutput) =>
+  'hookSpecificOutput' in out && out.hookSpecificOutput?.hookEventName === 'PreToolUse' ? out.hookSpecificOutput : undefined;
 
 /** Claude's questions from an AskUserQuestion call, cleaned (the card shows only what's well-formed). */
 function questionsOf(input: Record<string, unknown>): QuestionItem[] {
@@ -286,6 +299,12 @@ export class SafetyGate {
   private turnText = new Map<string, string>();
   /** Chats whose turn the scheduler started (unattended: held for the report). */
   private scheduledTurns = new Set<string>();
+  /**
+   * Chats whose last turn was the user's own: a helper it started, and the turn Claude starts by itself when
+   * that helper is done, carry on the same job, so the access and the yes the user gave still count there
+   * (a real chat, 2026-12-13: a yes ended with the short reply, before the helper could use it).
+   */
+  private ownJob = new Set<string>();
   /** Chats in plan mode: only reading and planning until the user approves the plan. */
   private planning = new Set<string>();
   /** When the user last talked to each chat (their message, a message mid-reply, an Approve click). */
@@ -434,7 +453,10 @@ export class SafetyGate {
     if (harvSaid?.trim()) this.harvSaid.set(tabId, harvSaid.slice(-1500));
     else this.harvSaid.delete(tabId);
     this.heardAt.set(tabId, Date.now());
-    this.grants.delete(tabId);
+    if (fromUser && !scheduled) this.ownJob.add(tabId);
+    else this.ownJob.delete(tabId);
+    // A yes a helper hasn't used yet waits for it; a hand-off or a scheduled turn never takes one over.
+    if (!this.ownJob.has(tabId) || !this.hooks.helpersRunning?.(tabId)) this.grants.delete(tabId);
     if (fromUser && text.trim() && !scheduled) {
       this.turnAt.set(tabId, { now: Date.now(), before: this.turnAt.get(tabId)?.now });
       this.recentAsks.set(tabId, [...(this.recentAsks.get(tabId) ?? []), text.slice(0, 600)].slice(-RECENT_ASKS));
@@ -458,13 +480,17 @@ export class SafetyGate {
     this.heardAt.set(tabId, Date.now());
   }
 
-  /** The user added a message to the running reply (a queued message Claude took mid-reply). */
-  addToTurn(tabId: string, text: string): void {
+  /** The user added a message to the running reply (a queued message Claude took mid-reply). `said`: Harv's last line. */
+  addToTurn(tabId: string, text: string, said?: { text: string; at?: number }): void {
+    // A step held after that line: its "Held, waiting for your yes" is the newest question on the screen.
+    const heldLater = this.held.get(tabId)?.some((i) => i.at > (said?.at ?? 0));
+    if (said && !heldLater) this.harvSaid.set(tabId, said.text.slice(-1500));
+    else this.harvSaid.delete(tabId);
     const before = this.turnText.get(tabId);
     this.turnText.set(tabId, before === undefined ? text : `${before}\n${text}`);
     this.heardAt.set(tabId, Date.now());
     this.noteSaid(tabId, text);
-    void this.answerHeld(tabId, text);
+    void this.answerHeld(tabId, text, true);
   }
 
   /**
@@ -560,7 +586,7 @@ export class SafetyGate {
 
   /** A grant or rule that lifts this held step, by the user's word (never in turns nobody typed). */
   private permitted(tabId: string, kind: PermissionKind | null, place: Place): Permission | undefined {
-    if (!kind || this.userTurn.get(tabId) === false || this.unattended(tabId)) return undefined;
+    if (!kind || this.userTurn.get(tabId) === false || (this.unattended(tabId) && !this.ownJob.has(tabId))) return undefined;
     return [...(this.chatGrants.get(tabId) ?? []), ...loadSettings().permissions].find((p) => covers(p, kind, place));
   }
 
@@ -612,7 +638,8 @@ export class SafetyGate {
     this.answers.set(tabId, { answer, at: Date.now() });
   }
 
-  private answerHeld(tabId: string, text: string): Promise<string> {
+  /** `mid`: during a reply, where no note reaches Harv, so a step is only granted or refused, never quietly dropped. */
+  private answerHeld(tabId: string, text: string, mid = false): Promise<string> {
     const pressed = this.answers.get(tabId);
     this.answers.delete(tabId);
     const items = this.held.get(tabId);
@@ -629,17 +656,19 @@ export class SafetyGate {
           ? { kind: 'yes', items: 'all' }
           : { kind: 'no' }
         : await judgeReply(text, items, this.harvSaid.get(tabId), fresh);
-      if (v.kind === 'unclear')
-        return `[Still held, waiting for the user's yes: ${list(items)}. Their message didn't clearly answer it: ask once more, briefly.]\n\n`;
+      if (v.kind === 'unclear' || (mid && v.kind === 'other'))
+        return `[Still held, waiting for the user's yes: ${list(items)}. Their message didn't clearly answer it: ask once more, briefly, unless it's done another way by now.]\n\n`;
       this.held.delete(tabId);
       this.saveHeld(tabId);
+      if (v.kind === 'other')
+        return `[Their message answers something else you said, so do that. It is no yes to what was held, which is dropped: ${list(items)}. If the job still needs it, run it again and it's held anew; if it's done another way already, don't mention it.]\n\n`;
       const chosen = v.kind === 'yes' ? items.filter((i) => (v.items === 'all' || v.items.includes(i.n)) && !v.except?.includes(i.n)) : [];
       const dropped = items.filter((i) => !chosen.includes(i));
       if (dropped.length) this.hooks.notice(tabId, `Dropped (no yes): ${list(dropped)}.`);
       if (!chosen.length)
         return `[The user didn't say yes, so these held actions are dropped: ${list(dropped)}. Don't run them; say in one line that you dropped them.]\n\n`;
-      this.grants.set(tabId, new Set(chosen.map((i) => i.key)));
-      return `[The user said yes to: ${list(chosen)}. Run exactly those calls again now, unchanged; nothing else was approved.${dropped.length ? ` Dropped: ${list(dropped)}; say so in one line.` : ''}]\n\n`;
+      this.grants.set(tabId, new Set([...(this.grants.get(tabId) ?? []), ...chosen.map((i) => i.key)]));
+      return `[The user said yes to: ${list(chosen)}. Run exactly those calls again now, unchanged (a helper's held call: tell that helper to run it again); nothing else was approved.${dropped.length ? ` Dropped: ${list(dropped)}; say so in one line.` : ''}]\n\n`;
     })();
     this.judging.set(
       tabId,
@@ -681,8 +710,16 @@ export class SafetyGate {
     return this.preface.get(tabId) === 'quiet' && !SAY_FIRST_FREE.has(tool);
   }
 
-  async preToolUse(tabId: string, tool: string, input: Record<string, unknown>, id: string, signal: AbortSignal): Promise<HookJSONOutput> {
-    if (this.preface.get(tabId) === 'quiet') {
+  async preToolUse(
+    tabId: string,
+    tool: string,
+    input: Record<string, unknown>,
+    id: string,
+    signal: AbortSignal,
+    helper = false,
+  ): Promise<HookJSONOutput> {
+    // Only Harv himself talks to the user: a helper's call neither needs the first words nor uses them up.
+    if (!helper && this.preface.get(tabId) === 'quiet') {
       // Text that already arrived may still wait in the session's queue: let it be read first.
       await new Promise((r) => setTimeout(r, 30));
       if (this.saysFirst(tabId, tool)) {
@@ -820,6 +857,7 @@ export class SafetyGate {
         this.heardAt.set(tabId, Date.now());
         this.takeOver(tabId, verdict.summary, pointsOf(input)[0], area);
       }
+      await this.watchLaunch(tool, input, turn);
       return allow(looksAt ?? verdict.rewrite);
     }
     const status = verdict.tier === 'blocked' ? 'blocked' : erasing ? 'pending' : 'running';
@@ -833,6 +871,7 @@ export class SafetyGate {
     if (verdict.tier === 'green') {
       if (looksAtScreen(tool, input)) await this.stepAside(tabId, area);
       else if (isDesktopTool(tool)) this.grant(tabId);
+      await this.watchLaunch(tool, input, turn);
       return allow(looksAt ?? verdict.rewrite);
     }
 
@@ -851,6 +890,7 @@ export class SafetyGate {
       this.publish(id);
       if (desktop) this.takeOver(tabId, verdict.summary, pointsOf(input)[0], area);
       else if (looksAtScreen(tool, input)) await this.stepAside(tabId, area);
+      await this.watchLaunch(tool, input, turn);
       return allow();
     }
 
@@ -882,6 +922,34 @@ export class SafetyGate {
     this.actions.update(id, { status: 'running' });
     this.publish(id);
     return allow();
+  }
+
+  /**
+   * A shell command inside a skill's text, judged like any other. The hook can only let it run or stop it
+   * (held counts as stopped: after the user's yes the skill is loaded again), and no PostToolUse follows,
+   * so it is logged as finished here.
+   */
+  async skillCommand(
+    tabId: string,
+    skill: string,
+    tool: string,
+    input: Record<string, unknown>,
+    id: string,
+    signal: AbortSignal,
+  ): Promise<HookJSONOutput> {
+    const out = decisionOf(await this.preToolUse(tabId, tool, input, id, signal, true));
+    const ok = out?.permissionDecision === 'allow';
+    if (ok) {
+      this.actions.update(id, { status: 'done', result: 'Run by the skill ' + skill + ' as it loaded.' });
+      this.publish(id);
+    }
+    return {
+      hookSpecificOutput: {
+        hookEventName: 'PreSkillShellCommand',
+        permissionDecision: ok ? 'allow' : 'deny',
+        ...(ok ? {} : { permissionDecisionReason: out?.permissionDecisionReason ?? 'The safety gate did not allow it.' }),
+      },
+    };
   }
 
   /** Claude's multiple-choice questions: a question card, and the answers go back in the tool's input. */
@@ -968,9 +1036,13 @@ export class SafetyGate {
     });
   }
 
-  /** The turn ended (or was stopped): unused yeses are over (held actions stay). */
-  turnEnded(tabId: string): void {
-    this.grants.delete(tabId);
+  /**
+   * The turn ended (or was stopped): unused yeses are over (held actions stay), unless a helper is still
+   * at work on the user's job. What a stop cut off is logged as that, not as "Harv restarted".
+   */
+  turnEnded(tabId: string, stopped = false): void {
+    if (stopped || !this.ownJob.has(tabId) || !this.hooks.helpersRunning?.(tabId)) this.grants.delete(tabId);
+    if (stopped) for (const id of this.actions.unfinished(tabId)) this.finish(id, 'failed', 'Stopped before it finished.');
     this.turnText.delete(tabId);
     this.desktopElements.delete(tabId);
     this.typedUnseen.delete(tabId);
@@ -994,6 +1066,17 @@ export class SafetyGate {
   }
 
   /** A chat's desktop action is about to run: the pill shows it (the first one of a reply starts the clock). */
+  /**
+   * A shell command that starts a program: its windows go onto Harv's monitor, like an App launch's
+   * (the user's report note, 2026-12-08). Not when there's one monitor or the message named one.
+   */
+  private async watchLaunch(tool: string, input: Record<string, unknown>, turn: string): Promise<void> {
+    if (!this.hooks.desktopWatch || !SHELL_TOOLS.includes(tool) || !launchesProgram(String(input.command ?? ''))) return;
+    const area = this.hooks.desktopArea?.();
+    if (!area || area.count < 2 || namesAMonitor(turn)) return;
+    await this.hooks.desktopWatch(area).catch(() => {});
+  }
+
   private takeOver(tabId: string, action: string, at?: [number, number], area?: WorkArea | null): void {
     const mine = this.controlling?.tabId === tabId ? this.controlling : null;
     const since = mine?.since ?? Date.now();
@@ -1022,6 +1105,11 @@ export class SafetyGate {
     if (this.controlling?.tabId !== tabId) return;
     this.controlling = null;
     this.hooks.broadcast({ type: 'desktop.control', tabId, action: null });
+  }
+
+  /** The user typed this chat's running turn (not a schedule, a background turn or a hand-off). */
+  typedTurn(tabId: string): boolean {
+    return !this.unattended(tabId);
   }
 
   /**

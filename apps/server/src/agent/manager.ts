@@ -25,14 +25,16 @@ import type { WorkArea } from '../safety/desktop.ts';
 import type { SafetyGate } from '../safety/gate.ts';
 import { SCHEDULED_TAG } from '../schedule/schedule.ts';
 import { HANDOFF_REF, type ChatStore } from '../store/chats.ts';
-import { roomMark, roomNote, sessionNote, stopNote, usageText, windowOf } from '../usage/budget.ts';
+import { roomMark, roomNote, sessionNote, stopNote, usageText, windowOf, type JobPart } from '../usage/budget.ts';
 import type { UsageMeter } from '../usage/meter.ts';
 import { buildContent, cleanAttachments, deleteAttachments } from './attachments.ts';
 import { sideQuestion } from './btw.ts';
 import { runAlone } from './aloneRun.ts';
+import { earlierAnswers, ownSessionPrompt, saysQuiet } from './ownSession.ts';
 import { asksForSkill, commandName, hiddenReason } from './commands.ts';
 import { skillNote } from './skillMap.ts';
 import { isInstalledSkill } from './ownSkills.ts';
+import { recall } from './memory.ts';
 import {
   carryTranscript,
   type HandOff,
@@ -201,6 +203,8 @@ export class ChatManager {
   schedules?: ScheduleTools & { dropChat(tabId: string): void };
   /** Each chat's visible terminal (set by the server). */
   terminal?: TerminalTools;
+  /** What was said in a chat's Claude Code view since Harv's last turn there (claudeCode.ts). */
+  claudeNews?: (tabId: string) => string;
   /** Pictures from Gemini (set by the server). */
   images?: ImageTools;
   /** The shared browser in the app (set by the server). */
@@ -279,16 +283,25 @@ export class ChatManager {
     this.broadcast({ type: 'chat.queued', tabId, items: this.queuedOf(tabId) });
   }
 
-  /** Drops a message from a tab's queue before it runs. */
-  unqueue(tabId: string, id: string): void {
-    const list = this.followUps.get(tabId);
-    // One already handed to Claude can't be taken back (it goes in at the reply's next step).
-    if (!list?.some((f) => f.id === id && !f.handed)) return;
+  /**
+   * Drops a message from a tab's queue before it runs. One already handed to Claude is asked back first
+   * (the user's report, 2026-12-17: edit queued messages like in Claude Code); `chat.tookBack` says whether
+   * it came back or Claude had read it already.
+   */
+  async unqueue(tabId: string, id: string): Promise<void> {
+    const item = this.followUps.get(tabId)?.find((f) => f.id === id);
+    if (item?.handed) {
+      const ok = (await this.sessions.get(tabId)?.takeBack(id)) ?? false;
+      this.broadcast({ type: 'chat.tookBack', tabId, id, ok });
+      if (!ok) return;
+    } else if (!item) return;
     this.followUps.set(
       tabId,
-      list.filter((f) => f.id !== id),
+      (this.followUps.get(tabId) ?? []).filter((f) => f.id !== id),
     );
     this.publishQueued(tabId);
+    // The reply ended while it came back: what waited behind it runs now.
+    if (item.handed && !this.busy(tabId)) void this.nextFollowUp(tabId);
   }
 
   /**
@@ -368,7 +381,8 @@ export class ChatManager {
     this.addLine(tabId, { kind: 'you', text: f.message, ...(f.files?.length ? { files: f.files } : {}) });
     if (!newTurn) {
       // The sending check and the monitor check read what this turn was asked, the new message too.
-      this.gate.addToTurn(tabId, f.message);
+      const said = (this.store.snapshot(tabId)?.lines ?? []).findLast((l) => l.kind === 'harv');
+      this.gate.addToTurn(tabId, f.message, said);
       return;
     }
     // The reply ended (or was stopped) before its next step: Claude runs the message as its own turn.
@@ -443,7 +457,7 @@ export class ChatManager {
         break;
       case 'chat.done':
         this.running.delete(msg.tabId);
-        this.gate.turnEnded(msg.tabId);
+        this.gate.turnEnded(msg.tabId, msg.stopped);
         this.router.finished(msg.tabId, msg.ok, msg.stopped, msg.usage, msg.troubled);
         this.meter.turnFinished(msg.tabId);
         this.turnEnded(msg.tabId);
@@ -638,19 +652,27 @@ export class ChatManager {
           this.emit({ type: 'presence.demo', tabId: tab });
           return 'The demo plays in this chat in a few seconds and takes about 25 s. It shows only in the chat on screen, in a wide enough window, never on the phone; with motion off it steps through still pictures.';
         },
-        usage: () => usageText(this.meter.snapshot(), Date.now(), this.router.costGuide()),
+        // The rules of thumb come along by themselves: an estimate never depends on Harv remembering to look (2026-12-22).
+        usage: (job?: { parts: JobPart[]; model?: string }) =>
+          usageText(this.meter.snapshot(), Date.now(), this.router.costGuide(), recall(['claude-plan'], undefined)[0]?.body, job),
+        rename: (tab: string, title: string) => {
+          this.rename(tab, title);
+          return `Done: this chat is called "${this.store.title(tab) ?? title}" now (on its tab and in the history), and AUTO keeps that name.`;
+        },
       },
       desktop: this.desktop?.(),
       desktopArea: this.desktopArea?.(),
-      midReply: () => this.midReply(tabId),
+      midReply: (helper?: boolean) => this.midReply(tabId, helper),
+      atLimit: () => !!stopNote(this.meter.sessionMeter()),
+      sentBack: (answer: string) => this.sessions.get(tabId)?.dropAnswer(answer),
     };
   }
 
   /** The notes after a tool call: a mid-reply step-up (once), then the plan meter's. */
-  private midReply(tabId: string): string {
+  private midReply(tabId: string, helper = false): string {
     const stepped = this.steppedNote.get(tabId) ?? '';
     this.steppedNote.delete(tabId);
-    return [stepped, this.usageStop(tabId)].filter(Boolean).join('\n\n');
+    return [stepped, this.usageStop(tabId), helper ? '' : this.sessions.get(tabId)?.paceNote?.()].filter(Boolean).join('\n\n');
   }
 
   /**
@@ -1100,7 +1122,7 @@ export class ChatManager {
       const asked = fromUser ? (this.store.snapshot(tabId)?.lines ?? []).findLast((l) => l.kind === 'harv')?.text : undefined;
       const scheduled = this.scheduledTexts.delete(message);
       note = (await this.gate.setTurn(tabId, fromUser ? message : '', fromUser, asked, scheduled)) + note;
-      if (fromUser) note = this.router.tries(tabId, message) + note;
+      if (fromUser) note = this.router.tries(tabId, message) + (this.claudeNews?.(tabId) ?? '') + note;
       const last = answersHeld ? (this.lastRun.get(tabId) ?? this.lastTagged(tabId)) : undefined;
       if (choice === 'auto' && last) {
         text = message;
@@ -1111,6 +1133,17 @@ export class ChatManager {
         const current = this.store.title(tabId);
         const locked = this.store.titleLocked(tabId);
         const named = current && (locked || !unnamed(current)) ? current : undefined;
+        // A tab without a running Claude process starts one now, while the classifier decides (~0.6-1 s
+        // saved on a new chat or after a restart; the speed round, 2026-12-13). The message switches it
+        // to the picked model when it goes in, as every message does.
+        if (!this.sessions.has(tabId) && !this.meter.paused) {
+          const { model: guess, effort: guessEffort } = this.lastPick(tabId);
+          try {
+            this.session(tabId, guess, guessEffort);
+          } catch {
+            // It starts with the message instead.
+          }
+        }
         const routed = await this.router.route(tabId, message, files, named, {
           project: !!this.store.projectOf(tabId),
           recent: this.recentForRouter(tabId),
@@ -1417,6 +1450,11 @@ export class ChatManager {
     this.publishHistory();
   }
 
+  /** A helper or background job of this chat is still running (the gate keeps the user's yes for it). */
+  helpersRunning(tabId: string): boolean {
+    return (this.sessions.get(tabId)?.tasks() ?? []).some((t) => t.status === 'running');
+  }
+
   /** Stops one background task of a chat (the strip's ■), leaving the reply running. */
   async stopTask(tabId: string, taskId: string): Promise<void> {
     await this.sessions.get(tabId)?.stopTask(taskId);
@@ -1485,7 +1523,7 @@ export class ChatManager {
    * A scheduled task is due (docs/PLAN.md §6s C4): a turn in the chat that made it, reopened
    * if it was closed (a new one if it's gone), on AUTO. Queued like any message if the chat is busy.
    */
-  async runScheduled(task: { tabId: string; title: string; prompt: string }, late: boolean): Promise<void> {
+  async runScheduled(task: { tabId: string; title: string; prompt: string; ownSession?: boolean }, late: boolean): Promise<void> {
     const { tabId } = task;
     this.ensureOpen(tabId, task.title);
     const when = late ? ', late: it was due while Harv was off' : '';
@@ -1496,7 +1534,44 @@ export class ChatManager {
     if (this.busy(tabId) || this.followUps.get(tabId)?.length) return this.send(tabId, message, 'auto', 'high');
     // No dashboard typed it, so the line goes out to them too.
     this.addLine(tabId, { kind: 'you', text: message });
+    if (task.ownSession && !this.meter.paused && (await this.runOwnSession(tabId, task.title, message))) return;
     await this.begin(tabId, message, 'auto', 'high', [], false);
+  }
+
+  /**
+   * A scheduled check in a session of its own (agent/ownSession.ts): the task and its last results
+   * instead of the whole chat. Its answer goes into the chat, and the chat's own session hears it at
+   * its next turn. False when it couldn't run, so the run goes the normal way.
+   */
+  private async runOwnSession(tabId: string, title: string, message: string): Promise<boolean> {
+    const run = `${SCHEDULED_TAG}${title}"`;
+    const earlier = earlierAnswers(this.store.transcript(tabId, 120)?.lines ?? [], (t) => t.startsWith(run));
+    const [model, effort] = ['sonnet', 'medium'] as const;
+    // Read as unattended by the gate, like every scheduled turn: held steps wait for the report.
+    await this.gate.setTurn(tabId, '', false, undefined, true);
+    const chat = { store: this.store, tabId, gate: this.gate, ...this.chatMode(tabId) };
+    let result: Awaited<ReturnType<typeof runAlone>>;
+    try {
+      result = await this.alone(ownSessionPrompt(message, earlier), model, effort, chat);
+    } finally {
+      this.gate.turnEnded(tabId);
+    }
+    if (!this.store.exists(tabId)) return true;
+    if ('error' in result) {
+      console.error(`[harv] scheduled check in its own session failed in ${tabId}: ${result.error}`);
+      return false;
+    }
+    // The task said to stay quiet when all is well (the weekly backup, 2026-12-20): no reply, only a small line.
+    if (saysQuiet(result.text)) {
+      this.addLine(tabId, { kind: 'notice', text: `“${title}” ran: nothing to report.` });
+      return true;
+    }
+    this.addLine(tabId, { kind: 'harv', text: result.text, tag: `${model}·${effort}`, reason: 'scheduled check, in a session of its own' });
+    const heard = `[Your scheduled check "${title}" ran in a session of its own and answered in this chat: ${result.text.replace(/\s+/g, ' ').slice(0, 400)}]\n\n`;
+    // Only the newest few, so a long quiet evening of checks doesn't pile up in front of the next turn.
+    const notes = (this.notes.get(tabId) ?? '').split(/\n\n(?=\[Your scheduled check )/).filter(Boolean);
+    this.notes.set(tabId, [...notes.slice(-2), heard].join(''));
+    return true;
   }
 
   // ── Project mode (docs/PLAN.md §6f) ──

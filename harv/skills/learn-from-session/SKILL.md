@@ -36,13 +36,13 @@ One home per lesson, never two (a rule in two places drifts apart):
 
 **A written lesson only works where it loads.** `persona.md` and a project's `CLAUDE.md` load every session; a memory note loads by its index line or its topic; `gotchas.md` loads only when `diagnose` runs, so it holds traps you look up by symptom, never a habit that must change by default. A habit goes in an always-loaded place even when it was a computer trap.
 
-**Written once and broken again = make it a check, not a second note.** Before writing, search for the same lesson already written (memory, gotchas, rules). If it's there and was broken anyway, a note won't hold: make the step automatic or refused (a hook in the project's `.claude/settings.json`, a check in code, a script the routine runs), with cases that prove it, and leave the note one line pointing at the check. The Harv repo did this for backslash heredocs, `pgrep -f`, piped checks before a commit and the notebook keep-awake (2026-12-01).
+**Written once and broken again = make it a check, not a second note.** Before writing, search for the same lesson already written (memory, gotchas, rules). If it's there and was broken anyway, a note won't hold: make the step automatic or refused (a hook in the project's `.claude/settings.json`, a check in code, a script the routine runs), with cases that prove it, and leave the note one line pointing at the check.
 
-Write it the way the file already reads: short, plain, the rule first and the reason after ("**Why:** …" in memory). Edit the existing rule when one covers the area: tighten it, fix it, or replace it when the user changed their mind; delete a rule the lesson proves wrong. A new persona rule is the last choice (persona rule 13): first fold the lesson into a rule that covers the area; when one is truly needed, put it in the section it belongs to. Persona, dev rules and skills may be edited from any chat.
+Write it the way the file already reads: short, plain, the rule first and the reason after ("**Why:** …" in memory). In `persona.md` and `dev-rules.md` write the rule only, no date and no story (they load in every chat; the story goes in the commit message). Edit the existing rule when one covers the area: tighten it, fix it, or replace it when the user changed their mind; delete a rule the lesson proves wrong. A new persona rule is the last choice (persona rule 13): first fold the lesson into a rule that covers the area; when one is truly needed, put it in the section it belongs to. Persona, dev rules and skills may be edited from any chat.
 
 ## 3. Save and say what changed
 
 - Repo files (persona, dev rules, skills, a project's CLAUDE.md): commit with a message that starts "Learned:" and push, like any finished work (in a project, as its git rules say).
-- End with a short list in plain words, one line per lesson: what you learned and where you put it ("Learned: don't ask before restarting the notebook → persona rule 14"). Nothing learned → one line saying so.
+- End with a short list in plain words, one line per lesson: what you learned and where you put it ("Learned: show times in 24-hour format → my notes"). Nothing learned → one line saying so.
 
 Changing what Harv itself is (its code, its settings, its safety rules) isn't a lesson: tell the user what you noticed and leave it for them to decide.

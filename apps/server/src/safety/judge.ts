@@ -64,7 +64,9 @@ const YES_AND = new RegExp(`^${YES},? (and then|and now|and|then|now|a potom|a t
 const TAKES_BACK =
   /\b(stop|wait|cancel|don'?t|do not|not|never|later|leave|skip|undo|instead|nie|nerob|nechaj|zrus|pockaj|neskor|radsej|bez)\b/;
 
-export type ReplyVerdict = { kind: 'yes'; items: number[] | 'all'; except?: number[] } | { kind: 'no' } | { kind: 'unclear' };
+/** `other`: the reply answers something else Harv said, so it is no answer to the held actions. */
+export type ReplyVerdict =
+  { kind: 'yes'; items: number[] | 'all'; except?: number[] } | { kind: 'no' } | { kind: 'other' } | { kind: 'unclear' };
 
 const numbers = (s: string) => [...s.matchAll(/\d+/g)].map((m) => Number(m[0]));
 
@@ -90,11 +92,22 @@ export function readReply(reply: string): ReplyVerdict | null {
 }
 
 const REPLY_PROMPT = `Harv, a personal assistant, held some actions until the user agrees. Read the user's reply and decide.
-Reply with ONLY one JSON object: {"decision": "yes" | "no" | "unclear", "items": [<numbers of the held actions the yes covers>]}
-"yes": the reply clearly agrees to some or all of them (list exactly which; all if it doesn't single any out). "no": it refuses them, or is about something else entirely. "unclear": it can't be told. The rest of a reply may be a new instruction; that doesn't change the decision.
+Reply with ONLY one JSON object: {"asked": "<what Harv's last message asked or offered, in a few words>", "decision": "yes" | "no" | "other" | "unclear", "items": [<numbers of the held actions the yes covers>]}: fill asked first.
+"yes": the reply clearly agrees to some or all of them (list exactly which; all if it doesn't single any out). "no": it refuses them, or is about something else entirely. "other": Harv's last message asked or offered something else and never mentioned a held action or waiting for a yes, and the reply answers that ("yes" after "I can drop those labels too if you want"). "unclear": it can't be told. The rest of a reply may be a new instruction; that doesn't change the decision.
 A reply that agrees and then takes it back or puts it off ("ok stop", "yes but later", "ok wait", "fine, leave it") is a no.
 A question about the actions ("what does it do?", "is it safe?") is unclear; a question that also agrees is a yes.
-If Harv's last message did not ask about these actions, a bare "ok" or "thanks" answers something else: unclear.`;
+If Harv's last message neither asked about these actions nor offered anything, a bare "ok" or "thanks" is unclear.`;
+
+/** Harv's message speaks of a step that waits for the user, so a bare yes is the answer to it. */
+const ASKS_FOR_YES =
+  /\b(held|on hold|is holding|approv(e|al)|permission|go ahead\?|(wait\w*|need\w*) (for )?your (yes|ok|okay|go)|say yes|(once|until|after) you (say|agree)|ok to)\b|go ahead\?|podrž|čaká na tvoj|povedz (áno|ano)|súhlas/i;
+
+/**
+ * A quick yes counts only when Harv's last message asked for it: on 2026-12-18 he did a held edit another way,
+ * ended with "I can drop those labels too if you want", and the yes to that went to the old held edit.
+ */
+export const answersHeld = (v: ReplyVerdict, harvSaid?: string): boolean =>
+  v.kind !== 'yes' || v.items !== 'all' || !harvSaid?.trim() || ASKS_FOR_YES.test(harvSaid);
 
 /**
  * The reply read by Haiku when the quick rules can't tell, or when the held actions are old (`fresh`
@@ -107,12 +120,13 @@ export async function judgeReply(
   fresh = true,
 ): Promise<ReplyVerdict> {
   const quick = fresh ? readReply(reply) : null;
-  if (quick) return quick;
+  if (quick && answersHeld(quick, harvSaid)) return quick;
   const list = held.map((h) => `#${h.n}: ${h.summary}`).join('\n');
   const before = harvSaid ? `Harv's last message:\n${harvSaid.slice(-1500)}\n\n` : '';
   const out = await askHaiku(REPLY_PROMPT, `${before}Held actions:\n${list}\n\nThe user's reply:\n${reply.slice(0, 1500)}`);
   if (!out) return { kind: 'unclear' };
   if (out.decision === 'no') return { kind: 'no' };
+  if (out.decision === 'other') return { kind: 'other' };
   if (out.decision !== 'yes') return { kind: 'unclear' };
   const items = Array.isArray(out.items) ? out.items.map(Number).filter((n) => held.some((h) => h.n === n)) : [];
   return { kind: 'yes', items: items.length ? items : 'all' };

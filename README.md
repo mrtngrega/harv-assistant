@@ -51,7 +51,8 @@ It runs **only on your own Claude subscription**, through Claude Code's login. I
 - **Your computer, live.** A stats panel with CPU, GPU, RAM, disks, network, fans and temperatures (LibreHardwareMonitor), plus your Claude plan usage and a cost guide.
 - **A quiet watchdog** warns about overheating, background hogs, miners and Defender detections.
 - **Tools in every chat.** A PowerShell terminal, a Windows-style file explorer, and a real browser in the window that Harv can click, type, download and upload in.
-- **Checked answers.** Anything you'll act on (prices, specs, how to fix something) is read in real sources first; a reply that rests on memory or search snippets alone is sent back to look it up.
+- **Claude Code in every chat.** One click (or "open Claude Code") shows your own Claude Code inside the chat, already knowing your notes, Harv's rules and the conversation so far.
+- **Checked answers.** Anything you'll act on (prices, specs, how to fix something) is read in real sources first; a reply that rests on memory or search snippets alone is sent back to look it up, and you see only the finished answer.
 - **Optional extras.** Voice (Whisper hears you, Piper answers), desktop control (Windows-MCP, with a pill at the top of the screen and a STOP button), pictures through the free Gemini website, your Google apps through claude.ai connectors, and DaVinci Resolve editing.
 
 </details>

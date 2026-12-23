@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { HarvStatus } from '@harv/shared';
 
 /**
@@ -13,8 +13,32 @@ export type LogoMode = 'idle' | 'work' | 'wait' | 'sleep';
 export const logoMode = (status: HarvStatus | undefined): LogoMode =>
   status === 'thinking' || status === 'working' ? 'work' : status === 'waiting' ? 'wait' : status === 'paused' ? 'sleep' : 'idle';
 
+/** At rest the eyes blink once every BLINK_MS (a short animation each time, nothing drawn in between). */
+const BLINK_MS = 5000;
+const BLINK_LENGTH_MS = 300;
+
+function useBlink(on: boolean): boolean {
+  const [blinking, setBlinking] = useState(false);
+  useEffect(() => {
+    if (!on) return;
+    let off: ReturnType<typeof setTimeout> | undefined;
+    const every = setInterval(() => {
+      if (document.hidden) return;
+      setBlinking(true);
+      off = setTimeout(() => setBlinking(false), BLINK_LENGTH_MS);
+    }, BLINK_MS);
+    return () => {
+      clearInterval(every);
+      clearTimeout(off);
+      setBlinking(false);
+    };
+  }, [on]);
+  return blinking;
+}
+
 export function HarvLogo({ size = 22, mode = 'idle', title }: { size?: number; mode?: LogoMode; title?: string }) {
   const id = useId().replace(/:/g, '');
+  const blinking = useBlink(mode === 'idle');
   const rim = mode === 'wait' ? '#F2B880' : '#A8C8E8';
   return (
     <svg
@@ -24,7 +48,7 @@ export function HarvLogo({ size = 22, mode = 'idle', title }: { size?: number; m
       role={title ? 'img' : undefined}
       aria-label={title}
       aria-hidden={title ? undefined : true}
-      className={`harv-logo harv-logo-${mode} flex-none`}
+      className={`harv-logo harv-logo-${mode}${blinking ? ' harv-logo-blink' : ''} flex-none`}
     >
       <defs>
         <radialGradient id={`hv${id}`} cx="36%" cy="30%" r="78%">

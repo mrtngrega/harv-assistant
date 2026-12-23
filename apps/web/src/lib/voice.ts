@@ -333,11 +333,6 @@ export function speakReplyIn(tabId: string, text = '', busy = false) {
   });
 }
 
-export function stopReplySpeech() {
-  follow = null;
-  stopSpeaking();
-}
-
 onServerMessage((msg) => {
   if (msg.type === 'chat.queued')
     queues.set(

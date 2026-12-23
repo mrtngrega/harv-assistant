@@ -105,9 +105,12 @@ export function StatsDetails({ m }: { m: MetricsSnapshot }) {
       ]
     : [];
   // A fan that has spun keeps its row ("stopped" at 0 rpm): a fan starting and stopping moved the
-  // whole panel 22 px (the full review, U5). Headers that never spin stay out.
+  // whole panel 22 px (the full review, U5). Headers that never spin stay out; the graphics card's fans are
+  // real ones that rest at idle, so they have their row from the start.
   const [spun, setSpun] = useState<string[]>([]);
-  const newlySpun = (cooling?.fans ?? []).filter((f) => Math.round(f.value) > 0 && !spun.includes(f.name)).map((f) => f.name);
+  const newlySpun = (cooling?.fans ?? [])
+    .filter((f) => (Math.round(f.value) > 0 || /^GPU/.test(f.name)) && !spun.includes(f.name))
+    .map((f) => f.name);
   if (newlySpun.length) setSpun([...spun, ...newlySpun]);
   const spinning = cooling?.fans.filter((f) => spun.includes(f.name) || newlySpun.includes(f.name)) ?? [];
   const [looked, setLooked] = useState<string[]>([]);

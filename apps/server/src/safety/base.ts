@@ -93,11 +93,17 @@ export const HARV_TOOLS = [
   'mcp__harv__list_scheduled',
   'mcp__harv__cancel_scheduled',
   'mcp__harv__terminal_read',
+  // Opens the chat's Claude Code view, with the user's own task in a turn they typed (index.ts checks it); it asks
+  // for its own permissions there, like any Claude Code session of the user's.
+  'mcp__harv__claude_code',
+  'mcp__harv__claude_code_read',
   // Sends the prompt (and pictures the user gave for it) to Gemini, like a web search.
   'mcp__harv__generate_image',
   'mcp__harv__list_drives',
   // Changes this chat's model pick, like the header switcher.
   'mcp__harv__set_model',
+  // Renames this chat, like the user's own rename on its tab.
+  'mcp__harv__rename_chat',
   // Reads a recording or video and writes text, all on this computer (voice/stt.ts).
   'mcp__harv__transcribe',
   // Reads the plan meters Harv already holds.

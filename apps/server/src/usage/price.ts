@@ -20,6 +20,16 @@ const PRICES: Record<string, { input: number; read: number; output: number }> = 
 /** Haiku costs five times as much once a call's prompt passes this many tokens. */
 const HAIKU_LONG = 100_000;
 
+/**
+ * One reply's notional cost, from the SDK's running total. A session picked up again (a restart, the next
+ * day) starts with what it had already cost in that total, so its first reply was logged with the whole
+ * chat's cost ($3.96 for a $0.42 backup check, 2026-12-20): there the reply's own calls are summed instead.
+ */
+export function replyCost(total: number, before: number, ownCalls: number, firstAfterResume: boolean): number {
+  if (firstAfterResume) return Math.min(ownCalls, total);
+  return total >= before ? total - before : total;
+}
+
 /** One API call's notional cost in dollars, by the model's family ("opus"). An unknown model counts as Sonnet. */
 export function callCost(family: string, t: CallTokens): number {
   const p = PRICES[family] ?? PRICES.sonnet!;

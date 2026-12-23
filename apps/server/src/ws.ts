@@ -1,5 +1,13 @@
 import type { FastifyInstance } from 'fastify';
-import { HARV_VERSION, HISTORY_QUERY_MAX, terminalId, type ClientMessage, type ServerMessage, type UiState } from '@harv/shared';
+import {
+  HARV_VERSION,
+  HISTORY_QUERY_MAX,
+  claudeTerminalId,
+  terminalId,
+  type ClientMessage,
+  type ServerMessage,
+  type UiState,
+} from '@harv/shared';
 import type { ChatManager } from './agent/manager.ts';
 import { backgroundVersion } from './background.ts';
 import type { MetricsCollector } from './metrics/collector.ts';
@@ -35,19 +43,7 @@ export interface WsDeps {
 
 /** `/ws`: the dashboard's one connection: hello, live updates, and every message it sends. */
 export function wsRoute(app: FastifyInstance, d: WsDeps) {
-  const {
-    clients,
-    broadcast,
-    chats,
-    store,
-    gate,
-    actions,
-    metrics,
-    meter,
-    scheduler,
-    terminals,
-    browserHost,
-  } = d;
+  const { clients, broadcast, chats, store, gate, actions, metrics, meter, scheduler, terminals, browserHost } = d;
   app.get('/ws', { websocket: true }, (socket) => {
     const send = (msg: ServerMessage) => socket.send(JSON.stringify(msg));
     clients.add(send);
@@ -121,7 +117,7 @@ export function wsRoute(app: FastifyInstance, d: WsDeps) {
           void chats.stopTask(msg.tabId, msg.taskId).catch(() => {});
           break;
         case 'chat.unqueue':
-          chats.unqueue(msg.tabId, msg.id);
+          void chats.unqueue(msg.tabId, msg.id);
           break;
         case 'chat.sendNow':
           void chats.sendNow(msg.tabId, msg.id);
@@ -132,6 +128,7 @@ export function wsRoute(app: FastifyInstance, d: WsDeps) {
         case 'chat.close':
           chats.close(msg.tabId);
           terminals.close(terminalId(msg.tabId));
+          terminals.close(claudeTerminalId(msg.tabId));
           break;
         case 'chat.open':
           chats.open(msg.tabId);
@@ -144,6 +141,7 @@ export function wsRoute(app: FastifyInstance, d: WsDeps) {
         case 'chat.delete':
           chats.delete(msg.tabId);
           terminals.close(terminalId(msg.tabId));
+          terminals.close(claudeTerminalId(msg.tabId));
           break;
         case 'chat.rename':
           if (typeof msg.title === 'string') chats.rename(msg.tabId, msg.title);
@@ -200,10 +198,14 @@ export function wsRoute(app: FastifyInstance, d: WsDeps) {
         }
         case 'term.attach': {
           try {
-            const replay = terminals.attach(msg.id, cleanPath(msg.cwd) ?? undefined);
-            if (replay) send({ type: 'term.data', id: msg.id, data: replay.data, reset: true, restored: replay.restored });
+            const size = (n: unknown) => (typeof n === 'number' && n >= 2 && n <= 500 ? Math.floor(n) : undefined);
+            if (terminals.attach(msg.id, cleanPath(msg.cwd) ?? undefined, size(msg.cols), size(msg.rows)))
+              void terminals
+                .replay(msg.id)
+                .then((r) => r && send({ type: 'term.data', id: msg.id, data: r.data, reset: true, restored: r.restored }));
           } catch (err) {
             app.log.error({ err: (err as Error).message }, 'Could not start a terminal');
+            send({ type: 'term.data', id: msg.id, data: `${(err as Error).message}\r\n`, reset: true });
           }
           break;
         }

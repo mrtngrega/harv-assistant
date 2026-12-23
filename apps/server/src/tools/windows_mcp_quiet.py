@@ -88,21 +88,25 @@ ControlCoordinator.begin_call = begin_call
 # report note, 2026-11-19): same size if it fits, centred, maximized again if it was. The gate writes
 # the monitor to HARV_DESKTOP_PIN right before the call ({"at", "region"}; no region = leave it, e.g.
 # the message named another monitor). App's resize mode is Harv placing a window himself: untouched.
-import ctypes  # noqa: E402
+import os.path  # noqa: E402
 import re  # noqa: E402
 
-import win32api  # noqa: E402
-import win32con  # noqa: E402
 import win32gui  # noqa: E402
-import win32process  # noqa: E402
 
 from windows_mcp.desktop.service import Desktop  # noqa: E402
 from windows_mcp.tools import app as app_module  # noqa: E402
 
+# The moving itself is shared with the watcher for shell launches (windows_pin.py, next to this file;
+# -I leaves this folder off the import path).
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from windows_pin import handles as _handles  # noqa: E402
+from windows_pin import is_own as _is_own  # noqa: E402
+from windows_pin import move_onto as _move_onto  # noqa: E402
+from windows_pin import tops as _tops  # noqa: E402
+
 PIN = os.environ.get("HARV_DESKTOP_PIN", "")
 PIN_FRESH = 120  # seconds: the gate writes it just before the call
 WINDOW_WAIT = 10.0  # seconds a launched program may take to show its window
-OWN = {"harv.exe", "harv"}  # Harv's own window is never moved
 
 
 def _pin_region() -> tuple[int, int, int, int] | None:
@@ -117,59 +121,6 @@ def _pin_region() -> tuple[int, int, int, int] | None:
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return left, top, right, bottom
-
-
-def _is_own(hwnd: int) -> bool:
-    try:
-        _, pid = win32process.GetWindowThreadProcessId(hwnd)
-        from psutil import Process
-
-        return Process(pid).name().lower() in OWN
-    except Exception:
-        return False
-
-
-def _move_onto(hwnd: int, region: tuple[int, int, int, int]) -> bool:
-    """Moves a top-level window onto the monitor `region`; False when it was already there or can't be."""
-    if not hwnd or not win32gui.IsWindow(hwnd) or not win32gui.IsWindowVisible(hwnd) or _is_own(hwnd):
-        return False
-    hwnd = win32gui.GetAncestor(hwnd, 2) or hwnd  # GA_ROOT
-    left, top, right, bottom = region
-    x0, y0, x1, y1 = win32gui.GetWindowRect(hwnd)
-    cx, cy = (x0 + x1) // 2, (y0 + y1) // 2
-    if left <= cx < right and top <= cy < bottom:
-        return False
-    try:
-        work = win32api.GetMonitorInfo(win32api.MonitorFromPoint(((left + right) // 2, (top + bottom) // 2)))["Work"]
-    except Exception:
-        work = region
-    wl, wt, wr, wb = work
-    maximized = bool(ctypes.windll.user32.IsZoomed(hwnd))
-    if maximized or win32gui.IsIconic(hwnd):
-        win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-        x0, y0, x1, y1 = win32gui.GetWindowRect(hwnd)
-    w, h = min(x1 - x0, wr - wl), min(y1 - y0, wb - wt)
-    x, y = wl + (wr - wl - w) // 2, wt + (wb - wt - h) // 2
-    flags = win32con.SWP_NOZORDER | win32con.SWP_NOACTIVATE
-    win32gui.SetWindowPos(hwnd, 0, x, y, w, h, flags)
-    if maximized:
-        win32gui.ShowWindow(hwnd, win32con.SW_MAXIMIZE)
-    return True
-
-
-def _tops() -> list[tuple[int, int, str]]:
-    """Visible, titled top-level windows (no owned dialogs): (hwnd, pid, title)."""
-    found: list[tuple[int, int, str]] = []
-
-    def each(hwnd, _):
-        if win32gui.IsWindowVisible(hwnd) and not win32gui.GetWindow(hwnd, win32con.GW_OWNER):
-            title = win32gui.GetWindowText(hwnd)
-            if title:
-                found.append((hwnd, win32process.GetWindowThreadProcessId(hwnd)[1], title))
-        return True
-
-    win32gui.EnumWindows(each, None)
-    return found
 
 
 def _tree(pid: int) -> set[int]:
@@ -191,7 +142,10 @@ def _exe_of(pid: int) -> str:
         return ""
 
 
-def _launched(before: set[int], pid: int = 0, exe: str = "", name: str = "") -> int:
+FRONT_WAIT = 3.0  # seconds a launch looks for its window only to bring it to the front (one monitor)
+
+
+def _launched(before: set[int], pid: int = 0, exe: str = "", name: str = "", wait: float | None = None) -> int:
     """
     Waits for the window a launch opened and returns it (0 when none showed). Only windows that are
     new since the launch count, so a window the user already had open is never moved; of those, one
@@ -214,7 +168,7 @@ def _launched(before: set[int], pid: int = 0, exe: str = "", name: str = "") -> 
             if hit:
                 return hit
         waited = time.monotonic() - start
-        if waited >= WINDOW_WAIT or (waited >= 3.0 and not pids):
+        if waited >= (WINDOW_WAIT if wait is None else wait) or (waited >= 3.0 and not pids):
             return 0
         time.sleep(0.25)
 
@@ -232,19 +186,117 @@ def _pin(hwnd_of) -> bool:
         return False  # never fail the App call over the move
 
 
-def _handles() -> set[int]:
-    try:
-        return {w[0] for w in _tops()}
-    except Exception:
-        return set()
-
-
 _launch_app = Desktop.launch_app
 _app = Desktop.app
 
+# Speed (2026-12-13): every App launch read the Start menu twice (Harv's name check below, then
+# Windows-MCP's own launch), 1.5 s each through two PowerShells, then checked the app id with a third
+# and started it with a fourth: ~3.7 s before the program even began. The list is kept for a few
+# minutes (a name that isn't in it reads it again once, so a just-installed app is found), an id that
+# came from the list is known to exist, and a Store app starts straight from the shell, no PowerShell.
+APPS_FRESH = 300.0
+_apps_cache: tuple[float, dict[str, str]] | None = None
+_read_apps = Desktop.get_apps_from_start_menu
+
+
+def get_apps_from_start_menu(self: Desktop, fresh: bool = False) -> dict[str, str]:
+    global _apps_cache
+    if not fresh and _apps_cache and time.monotonic() - _apps_cache[0] < APPS_FRESH:
+        return _apps_cache[1]
+    apps = _read_apps(self)
+    if apps:
+        _apps_cache = (time.monotonic(), apps)
+    return apps
+
+
+def _check_app_exists(self: Desktop, app_id: str) -> bool:
+    return bool(_apps_cache and app_id in _apps_cache[1].values()) or _check_exists(self, app_id)
+
+
+_check_exists = Desktop._check_app_exists
+Desktop.get_apps_from_start_menu = get_apps_from_start_menu
+Desktop._check_app_exists = _check_app_exists
+
+
+def _warm_apps() -> None:
+    """Reads the list on the side at start, so the first App launch doesn't wait for it."""
+    with contextlib.suppress(Exception):
+        get_apps_from_start_menu(Desktop.__new__(Desktop))
+
+
+if __name__ == "__main__":
+    import threading
+
+    threading.Thread(target=_warm_apps, daemon=True).start()
+
+
+def _start_store_app(appid: str) -> tuple[str, int, int]:
+    """A Store app (an AUMID, no path) straight from the shell, like a Start menu click."""
+    try:
+        os.startfile(f"shell:AppsFolder\\{appid}")
+    except OSError as e:
+        return (f"Couldn't start {appid}: {e}", 1, 0)
+    return ("", 0, 0)
+
+
+# Windows-MCP picks the closest Start menu name by a loose score (70 of 100), so "Photos" opened an
+# editor called PhotoCraft while Microsoft Photos wasn't in the Start list at all (2026-12-08). Here a
+# name launches only on an exact match or one that holds it as whole words ("word" -> "microsoft
+# word"); else an installed Store app of that name (Microsoft.Windows.Photos); else nothing, with the
+# closest names, so Harv picks the right one himself.
+def _store_app(name: str) -> str | None:
+    """The app id (AUMID) of the installed Store app named `name`, or None."""
+    word = re.sub(r"[^A-Za-z0-9]", "", name)
+    if not word:
+        return None
+    script = (
+        f"$p = Get-AppxPackage | Where-Object {{ -not $_.IsFramework -and $_.Name -match '(^|\\.){word}$' }} | Select-Object -First 1; "
+        "if ($p) { $id = @((Get-AppxPackageManifest $p).Package.Applications.Application)[0].Id; "
+        "if ($id) { $p.PackageFamilyName + '!' + $id } }"
+    )
+    try:
+        import subprocess
+
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            creationflags=0x08000000,  # CREATE_NO_WINDOW
+        ).stdout.strip()
+    except Exception:
+        return None
+    return out.splitlines()[-1].strip() if out else None
+
 
 def launch_app(self: Desktop, name: str):
-    response, status, pid = _launch_app(self, name)
+    self._harv_pid = 0
+    key = re.sub(r"\s+", " ", name or "").strip().lower()
+    apps = self.get_apps_from_start_menu()
+    if key not in apps and not any(re.search(rf"(^|\W){re.escape(key)}(\W|$)", a) for a in apps):
+        apps = self.get_apps_from_start_menu(fresh=True)  # installed since the list was read?
+    if key not in apps:
+        holds = sorted((a for a in apps if re.search(rf"(^|\W){re.escape(key)}(\W|$)", a)), key=len)
+        if holds:
+            key = holds[0]
+        else:
+            aumid = _store_app(name)
+            if aumid:
+                said, status, _ = _start_store_app(aumid)
+                return (said, status, 0) if status else (f"Launched the Store app {aumid}.", 0, 0)
+            from rapidfuzz import process
+
+            near = [m[0] for m in process.extract(key, list(apps), limit=3)]
+            return (
+                f'"{name}" is not in the Start menu (closest: {", ".join(near)}). Launch one of those by its exact name, or start the program another way.',
+                1,
+                0,
+            )
+    appid = apps.get(key, "")
+    if appid and not os.path.exists(appid) and "\\" not in appid:
+        response, status, pid = _start_store_app(appid)
+    else:
+        response, status, pid = _launch_app(self, key)
     self._harv_pid = pid
     return response, status, pid
 
@@ -257,7 +309,15 @@ def app(self: Desktop, mode, name=None, loc=None, size=None):
         moved = _pin(win32gui.GetForegroundWindow)
     elif mode == "launch" and isinstance(result, str) and "launch" in result.lower() and "not found" not in result.lower():
         pid = getattr(self, "_harv_pid", 0)
-        moved = _pin(lambda: _launched(before, pid=pid, name=name))
+        # One look for the new window (Windows-MCP already waited for it): moved onto Harv's monitor,
+        # then brought to the front. A program started from this background server stays behind the
+        # window in front (the speed round, 2026-12-13: Calculator opened behind Harv's own window,
+        # and Harv spent a step on App switch); the app lets this server raise it (pill.rs).
+        hwnd = _launched(before, pid=pid, name=name, wait=None if _pin_region() else FRONT_WAIT)
+        moved = bool(hwnd) and _pin(lambda: hwnd)
+        if hwnd:
+            with contextlib.suppress(Exception):
+                self.bring_window_to_top(hwnd)
     else:
         moved = False
     return f"{result}{MOVED}" if moved and isinstance(result, str) else result

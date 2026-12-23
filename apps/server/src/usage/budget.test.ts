@@ -1,6 +1,6 @@
 import type { PlanMeter, PlanUsage } from '@harv/shared';
 import { describe, expect, it } from 'vitest';
-import { costGuideText, roomMark, roomNote, sessionNote, stopNote, usageText, windowOf } from './budget.ts';
+import { costGuideText, jobEstimate, roomMark, roomNote, sessionNote, stopNote, usageText, windowOf } from './budget.ts';
 
 const at = (percent: number, resetsAt: number | null = Date.UTC(2026, 10, 11, 2, 10)): PlanMeter => ({
   kind: 'session',
@@ -81,6 +81,7 @@ describe('plan_usage', () => {
 
   it('says when there is no reading yet', () => {
     expect(usageText(usage([]), now)).toMatch(/No plan usage reading yet/);
+    expect(usageText(usage([at(12, now)]), now, undefined, '- small fix ≈ 5')).toMatch(/rules of thumb.*\n- small fix ≈ 5$/);
   });
 });
 
@@ -91,16 +92,39 @@ describe('the cost guide in plan_usage', () => {
     { pick: 'opus·medium', replies: 12, median: 0.5, p90: 1.5 },
   ];
   it('gives each model a typical reply in % of the session, and how to estimate', () => {
-    const text = costGuideText({ sessionPerUsd: 4, weeklyPerUsd: 0.5, windows: 6, perReply });
+    const text = costGuideText({
+      sessionPerUsd: 4,
+      weeklyPerUsd: 0.5,
+      windows: 6,
+      perReply,
+      perStep: [{ pick: 'opus·medium', steps: 900, usd: 0.06 }],
+    });
     expect(text).toContain('sonnet·high ≈ 0.8% of the session (dear ones up to 3%');
     expect(text).toContain('opus·medium ≈ 2%');
     expect(text).toContain('1% of the 5-hour session ≈ $0.25');
-    expect(text).toMatch(/Give a range/);
+    expect(text).toMatch(/call plan_usage with its parts/);
+    // A job is estimated in steps (2026-12-22): Harv's own logged jobs came to 0.40–0.48% each.
+    expect(text).toContain('Ten steps of work (a step = one round of tool calls): opus·medium ≈ 2%');
+  });
+  // Real jobs from the log with what the meter really moved: the estimate's range holds each.
+  it.each([
+    ['16 Dec desk day', [{ what: 'connection dig, patch, page, logs, tools', kind: 'piece', count: 6 }], 58],
+    ['18 Dec car morning', [{ what: 'rounds at the car', kind: 'live', count: 2 }], 19],
+    ['22 Dec two small fixes', [{ what: 'small fixes', kind: 'small', count: 2 }], 8],
+    ['17 Dec car day', [{ what: 'rounds at the car', kind: 'live', count: 4 }], 42],
+  ] as const)('estimates %s', (_n, parts, real) => {
+    const g = { sessionPerUsd: 5.1, windows: 15, perReply, perStep: [{ pick: 'opus·medium', steps: 1000, usd: 0.06 }] };
+    const [, low, high] = /range (\d+)–(\d+)%/.exec(jobEstimate(g, [...parts]))!;
+    expect(real).toBeGreaterThanOrEqual(Number(low));
+    expect(real).toBeLessThanOrEqual(Number(high));
+  });
+  it('says when it has no cost for the model', () => {
+    expect(jobEstimate({ windows: 0, perReply, perStep: [] }, [{ what: 'x', kind: 'piece' }])).toMatch(/about 39 steps. Not enough logged/);
   });
   it('falls back to dollars, then to saying there is no data yet', () => {
-    const dollars = costGuideText({ windows: 0, perReply });
+    const dollars = costGuideText({ windows: 0, perReply, perStep: [] });
     expect(dollars).toContain('sonnet·high ≈ $0.20');
     expect(dollars).toMatch(/rough guess/);
-    expect(costGuideText({ windows: 0, perReply: [] })).toMatch(/not enough replies/);
+    expect(costGuideText({ windows: 0, perReply: [], perStep: [] })).toMatch(/not enough replies/);
   });
 });

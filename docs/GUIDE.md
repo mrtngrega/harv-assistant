@@ -5,22 +5,30 @@ Harv is one assistant in many tabs. Everything below works on your own Claude su
 ## The window
 
 - **Center: chats in tabs.** `+` opens a new chat; drag tabs to reorder; right-click or F2 renames one. Each tab is its own Claude Code session, all the same Harv: the same memory, the recent chats of the others in every prompt, and hand-offs ("ask another chat to…", "start a new chat and…").
-- **Left: history** (collapsed at first). Every chat with messages, searchable, with a one-line summary on hover; projects at the top.
-- **Right: the stats panel.** Narrow by default (label, %, a thin bar); click it to expand everything: CPU, GPU, RAM, disks, network, fans and temperatures (with the sensors extra), your Claude plan usage and Harv's own tracking. Amber means 85% or more.
+- **Left: history** (collapsed at first). Every chat with messages, searchable, with a one-line summary on hover; projects at the top, then the chats you pinned, then the rest by day.
+- **Right: the stats panel.** Narrow by default (label, %, a thin bar); click it to expand everything: CPU, GPU, RAM, disks, network, fans and temperatures (with the sensors extra), your Claude plan usage (with the new tokens of each limit) and Harv's own tracking. Amber means 85% or more.
 - **Above the prompt: the status line**, like Claude Code's: `✻ thinking… (12s · ↓ 340 tokens · esc to stop)`.
-- **The view switch** in the chat bar shows a chat's log, its File Explorer, its Terminal or the Browser.
+- **The view switch** in the chat bar shows a chat's log, its File Explorer, its Terminal, the Browser or **Claude Code**. An open view closes with the small X on it.
 
 ## Talking to Harv
 
-- Type at `harv>`; **Enter** sends (Settings › Chat can make it Ctrl+Enter). A message sent while Harv works goes in at his next step.
+- Type at `harv>`; **Enter** sends (Settings › Chat can make it Ctrl+Enter). A message sent while Harv works goes in at his next step; until he has read it you can edit or remove it.
 - **Esc** stops the current reply (and whatever it was doing).
 - **Attach:** the ATTACH menu, drag files in, or `@` to attach a path. Files on your PC are attached by path, like in Claude Code.
 - **Thinking** shows folded under a reply. Tools show as small lines; click to see what ran.
-- **Facts you'll act on are checked:** prices, specs, what fits your device, how to fix something. A reply that says it's from memory, or rests only on search results, goes back once by itself to read the sources.
+- **Facts you'll act on are checked:** prices, specs, what fits your device, how to fix something. A reply that says it's from memory, or rests only on search results, goes back by itself to read the sources, twice at most. You only see the answer that comes out of it.
+
+## Claude Code in a chat
+
+Every chat (except incognito ones) can show your own Claude Code: pick **claude code** in the view switch, or just say "open Claude Code". It runs in the chat's folder and knows what Harv knows: his rules, your notes and the chat so far. Harv hears what was said there with your next message.
+
+- **Why use it:** Claude Code moves the 5-hour limit less than half as fast as Harv's own replies, so long project work fits there.
+- `/clear` starts over, `/restart` starts the newest installed version in the same conversation, `/exit` leaves you in a normal terminal (type `claude` to go back in).
+- It asks for its own permissions: Harv's gate, Undo and action log don't cover what it does.
 
 ## AUTO: the model picker
 
-The header's model switcher starts on **AUTO**: a small classifier picks the model and effort for each new task (Haiku for small talk, Sonnet for most work, Opus for hard work). Every reply is tagged `[model·effort]`; hover it for the reason. **↑ try harder** reruns one step up; AUTO also steps up by itself when a reply struggles (failing tests, repeated errors). Pick a model yourself any time, or start a message with `/opus`, `/sonnet`, `/haiku`, `/low`…`/max` for that one message.
+The header's model switcher starts on **AUTO**: a small classifier picks the model and effort for each new task (Haiku for small talk, Sonnet for most work, Opus for hard work). Every reply is tagged `[model·effort]`; hover it for the reason. **↑ try harder** reruns one step up; AUTO also steps up by itself when a reply keeps struggling (the same tests or step failing a third time). Pick a model yourself any time, or start a message with `/opus`, `/sonnet`, `/haiku`, `/low`…`/max` for that one message.
 
 ## The safety gate
 
@@ -93,19 +101,19 @@ New skills: ask Harv ("find a skill for…"); he reviews one before anything is 
 - **Terminal:** a PowerShell per chat; Harv can type into it and read it (`terminal_run`), in its own Terminal tab so you can watch. A command that needs your password runs there, and you type the password in that tab, never in the chat.
 - **File Explorer:** works like Windows 11's: drag and drop, the Recycle Bin, newest first, send a file to the chat.
 - **Browser:** a real browser inside the window, shared by every chat. Harv can open pages, click, type, upload and download; logins and payments stay yours (the gate holds sending and buying).
-- **Scheduled tasks:** "every morning at 8, check…" runs in the chat that made it (missed runs happen once at the next start).
+- **Scheduled tasks:** "every morning at 8, check…" answers in the chat that made it (missed runs happen once at the next start). Checks that repeat every few minutes run in a short session of their own, so a long chat isn't read again each time.
 
 ## The extras
 
 - **Voice:** the mic beside ATTACH fills the line; hold **Ctrl+Alt+Space** anywhere to talk and send on release. Replies to spoken messages are read aloud (English). You can talk while he works: it joins the running reply.
-- **Desktop control:** Harv clicks and types in your other apps on one monitor (Settings › Works on). A pill at the top of the screen shows what he's doing, with **STOP**; a soft glow marks the monitor. It's off until you switch it on.
+- **Desktop control:** Harv clicks and types in your other apps on one monitor (Settings › Works on). A pill at the top of the screen shows what he's doing, with **STOP**; a soft glow marks the monitor. It's off until you switch it on. Harv's face while he works can be switched off in Settings › Appearance.
 - **Pictures:** "make me a picture of…" goes through the free Gemini website; pictures land in `.harv\workspace\images`.
 - **Google apps:** with the claude.ai connectors on, Harv reads and drafts mail, events and documents; sending to other people follows the sending rule (asked for → it goes; his own idea → he asks).
 - **DaVinci Resolve:** "cut the pauses out of this clip", "add titles"… through the `resolve` skill (free Resolve 21.1.0).
 
 ## Plan limits
 
-The stats panel shows your 5-hour session and weekly usage. Harv warns at 75% and 90%, says when a big task may not fit, works on in small finished steps, and at 97% finishes the step and stops fully (never past 98%). When a limit is reached he **pauses**: new messages queue, the reset time shows, and the queue runs by itself after the reset. He never switches to anything paid.
+The stats panel shows your 5-hour session and weekly usage. Harv warns at 75% and 90%, says when a big task may not fit, can estimate a job before he starts, works on in small finished steps, and at 97% finishes the step and stops fully (never past 98%). When a limit is reached he **pauses**: new messages queue, the reset time shows, and the queue runs by itself after the reset. He never switches to anything paid.
 
 ## Shortcuts
 

@@ -78,6 +78,9 @@ export function permissionPlace(p: Pick<Permission, 'where' | 'label'>): string 
 }
 
 /** ~/.harv/settings.json: shared by every dashboard window, the server and the safety gate. */
+export const TERMINAL_CURSORS = ['bar', 'block', 'underline'] as const;
+export type TerminalCursor = (typeof TERMINAL_CURSORS)[number];
+
 export interface HarvSettings {
   /** The user's lasting rules for the gate (made by Harv's `allow` tool on the user's word, removed in Settings). */
   permissions: Permission[];
@@ -99,8 +102,16 @@ export interface HarvSettings {
   motion: boolean;
   /** Harv's notices make a soft sound (a tick, a chime for warnings); per computer. */
   noticeSound: boolean;
+  /** Harv's face while he works: the hammock in the chat and the pill on the desktop. Per device (some GPUs work hard for it). */
+  presence: boolean;
   /** Their volume, 0–100. */
   noticeVolume: number;
+  /** Text size in the Terminal and Claude Code views, in px. Per computer. */
+  terminalSize: number;
+  /** The glass shows through the Terminal and Claude Code views; off: a solid dark background. Per computer. */
+  terminalGlass: boolean;
+  /** The cursor in both. */
+  terminalCursor: TerminalCursor;
   /** #rrggbb. */
   accent: string;
   /** Background photo blur in px (0–30). */
@@ -196,7 +207,11 @@ export const DEFAULT_SETTINGS: HarvSettings = {
   backupMaxGb: 5,
   motion: true,
   noticeSound: true,
+  presence: true,
   noticeVolume: 60,
+  terminalSize: 13,
+  terminalGlass: true,
+  terminalCursor: 'bar',
   accent: ACCENTS[0],
   backgroundBlur: 9,
   scrim: 55,

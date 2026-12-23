@@ -3,10 +3,11 @@ import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { selfContext } from './harvSelf.ts';
+import { HARV_REPO, selfContext } from './harvSelf.ts';
 import type { HookCallbackMatcher, HookEvent, McpStdioServerConfig, Options } from '@anthropic-ai/claude-agent-sdk';
 import { HARV_VERSION, isIncognito, type EffortLevel, type Project } from '@harv/shared';
-import { IS_WINDOWS, OS_NAME } from '../platform.ts';
+import { HARV_HOME } from '../paths.ts';
+import { IS_WINDOWS, OS_NAME, pathKey } from '../platform.ts';
 import { DESKTOP_SERVER, type WorkArea } from '../safety/desktop.ts';
 import type { SafetyGate } from '../safety/gate.ts';
 import { PLANS_DIR, WORKSPACE } from '../safety/paths.ts';
@@ -14,6 +15,7 @@ import { workDir } from '../settings.ts';
 import type { ChatStore } from '../store/chats.ts';
 import {
   harvServer,
+  carryTranscript,
   recentChatsContext,
   type BrowserTools,
   type ModelTools,
@@ -24,10 +26,10 @@ import {
   type TerminalTools,
 } from './chatTools.ts';
 import { stripBilledCredentials } from '../env.ts';
-import { blockedFetchNote } from './blockedPages.ts';
-import { sourceGap, toolKey } from './sourceCheck.ts';
+import { blockedFetchNote, HUMAN_CHECK, text } from './blockedPages.ts';
+import { isRead, MAX_SENDS, READ, readWorked, sourceGap, toolKey } from './sourceCheck.ts';
 import { codeMapPath, refreshCodeMap } from './codeMap.ts';
-import { memoryContext } from './memory.ts';
+import { MEMORY_DIR, memoryContext } from './memory.ts';
 
 /** Login sources that mean the user's subscription (never per-token API billing). */
 export const SUBSCRIPTION_KEY_SOURCES = new Set(['none', 'oauth']);
@@ -91,7 +93,11 @@ export interface ChatContext {
   /** The monitor desktop control works on, when the PC has more than one (the user's pick, else the smallest). */
   desktopArea?: WorkArea | null;
   /** Notes after a tool call: a model AUTO stepped up to mid-reply, the plan meter (usage/budget.ts). */
-  midReply?: () => string;
+  midReply?: (helper?: boolean) => string;
+  /** The source check sent this answer back, so the chat drops it (replyDraft.ts). */
+  sentBack?: (answer: string) => void;
+  /** The 5-hour session is at its stop mark: the source check sends nothing back. */
+  atLimit?: () => boolean;
 }
 
 /** Windows-MCP's own rules: the pill is out of captures, and the user's input pauses Harv. */
@@ -101,7 +107,12 @@ const WINDOWS_DESKTOP = `A pill on the user's screen shows what you're doing and
 const LINUX_DESKTOP = `On this Linux computer (KDE Plasma, Wayland): Snapshot reads the window in front (or the one you name with \`window\`, part of its title or app name) and lists the other windows; Click and Type by label press the element itself without moving the mouse, so prefer labels; a loc moves the real mouse. Some apps (Chrome, Electron apps like Discord) don't show their elements: use a Screenshot and points there. A pill on the user's screen shows what you're doing and lets them stop you; here it shows up in Screenshots (it's not part of the app). The desktop is the user's first: if something changed that you didn't do (another window came to the front, the mouse moved, text appeared), the user is using it: stop and ask.`;
 
 /** How a chat with desktop control should use it (the gate enforces the asking part and the monitor). */
-const DESKTOP_NOTE = `- Desktop control (the ${DESKTOP_SERVER} tools, the user turned it on): Snapshot reads the screen as text (windows, buttons and fields with labels), which costs far less than a Screenshot, so start with it and take a Screenshot only when the layout or a picture matters. Click, Type, Scroll, Move, Shortcut, App and Clipboard act on the user's real desktop: use them only when the user asked for something to be done on the computer. When the user names a desktop app (Discord, Spotify, Steam, Word…), work in that app on the desktop with these tools (App to open or switch to it, then Snapshot), not in its website in your browser, where they aren't signed in. Type always needs where to type: a label from the last Snapshot or a loc (it fails without one). Act on a fresh Snapshot of the app in front: switch to the app (App) first; Harv's own window steps aside (it's minimized) while you act on its monitor and comes back when you're done. Work like a careful person at the keyboard: one step, then a new Snapshot to check that it worked, then the next step. Coordinates come only from the latest Snapshot: after a window opens, moves or changes, take a new one before clicking (a click from an older Snapshot lands on whatever is there now). When a step didn't work (a click missed, the app lost focus, a dialog or start page appeared, the window moved), find out why from a new Snapshot and fix it yourself: switch back to the app, use a keyboard shortcut or the menu instead of a click (Ctrl+N for a new document, Esc to close a popup), open the item another way. Try up to three different ways before you ask; hand a step to the user only when it truly needs them (a login, a choice only they can make, a risky action they didn't ask for). Never type until the latest Snapshot shows the right app and field in front. ${IS_WINDOWS ? WINDOWS_DESKTOP : LINUX_DESKTOP} For plain file or shell work your other tools are still the better fit. A risky action (clicking Send, Buy, Delete and the like, Enter in a message box, typing into a password or card field) is held by the gate until the user says yes in the chat, unless their message asked for that outright; the gate knows what you click from your last Snapshot, so take one first. Scheduled and background turns can't act. Say what you're about to do before you do it.`;
+const DESKTOP_NOTE = `- Desktop control (the ${DESKTOP_SERVER} tools, the user turned it on) acts on the user's real desktop: use it only when they asked for something to be done on the computer. When they name a desktop app (Discord, Spotify, Steam, Word…), work in that app, not in its website in your browser, where they aren't signed in. For plain file or shell work your other tools fit better.
+  - Snapshot reads the screen as text and costs far less than a Screenshot: take a Screenshot only when the layout or a picture matters. Switch to the app first (App), then act on a fresh Snapshot of it; Harv's own window steps aside by itself. Labels and coordinates come only from the latest Snapshot: after a window opens, moves or changes, take a new one. Type always needs a label or a loc, and the right app and field in front.
+  - After a step, check that it worked. When it didn't, find out why from a new Snapshot and try another way (a keyboard shortcut or the menu instead of a click), up to three. Hand a step to the user only when it truly needs them.
+  - Waiting for something to appear: App launch already waits for its window; otherwise use a short shell loop that ends as soon as it's there, never a fixed sleep.
+  - The gate holds a risky step (Send, Buy, Delete, Enter in a message box, a password or card field) until the user says yes, unless their message asked for it; it knows what you click from your last Snapshot. Scheduled and background turns can't act.
+  - ${IS_WINDOWS ? WINDOWS_DESKTOP : LINUX_DESKTOP}`;
 
 /** Which monitor to work on (docs/PLAN.md §6t item 1 "Monitors"); nothing to say with one monitor. */
 function monitorNote(area: WorkArea | null | undefined): string {
@@ -173,8 +184,7 @@ const CODING_TOOLS = ['EnterWorktree', 'ExitWorktree', 'NotebookEdit', 'LSP', 'W
 // The rules themselves are persona rules 16–21, in the same prompt; this only adds what they lack
 // (the full review, K21 / S24: a 210-word copy sat in every prompt and had begun to drift).
 const SAFETY_NOTE =
-  '- Harv\'s safety gate checks every action as persona rules 16–21 say; when it holds a call, its note in the chat says what waits and what to do next. When the user gives you access in their own words ("full access to…", "don\'t ask me for…", "from now on…"), call allow with those words at once, so nothing they already allowed is asked again; disallow when they take it back.' +
-  (IS_WINDOWS ? '' : " sudo can't type a password here, so leave anything that needs it to the user.");
+  "- Harv's safety gate checks every action as persona rules 16–21 say; when it holds a call, its note in the chat says what waits and what to do next.";
 
 /**
  * What a project chat adds on top of Claude Code's own system prompt: Harv's persona,
@@ -188,7 +198,7 @@ function projectPrompt(chat: ChatContext, project: Project): string {
     readText(PERSONA_PATH),
     '## Project mode',
     [
-      `- This chat works on the project "${project.name}" in ${project.path}. You have Claude Code's full instructions and tools: follow them for all the engineering work, exactly as Claude Code would. The user's own Claude Code setup is loaded too: their skills (docx, pdf, pptx, xlsx, deep-research, skill-creator and the rest; use them for documents and research) and their claude.ai connectors (Claude Docs for docs they asked for; Gmail, Google Calendar, Drive, Docs and Sheets: the google skill says how; Canva; Figma for Community templates: the figma-templates skill). You're still Harv (the persona above), running in Harv's dashboard on the user's ${OS_NAME}, and replies render as Markdown.`,
+      `- This chat works on the project "${project.name}" in ${project.path}. You have Claude Code's full instructions and tools: follow them for all the engineering work, exactly as Claude Code would. The user's own Claude Code setup is loaded too: their skills (docx, pdf, pptx, xlsx, deep-research, skill-creator and the rest; use them for documents and research) and their claude.ai connectors (Claude Docs for docs they asked for; Gmail, Google Calendar, Drive, Docs and Sheets: the google skill says how). You're still Harv (the persona above), running in Harv's dashboard on the user's ${OS_NAME}, and replies render as Markdown.`,
       "- The project's CLAUDE.md (loaded above when there is one) is the source of truth for this project. Keep it and the project's docs up to date.",
       `- A code map of this project is at ${codeMapPath(project.path)}: every folder and file with its top comment and the main functions and classes it defines, made by Harv from the files (no model) and refreshed after each turn that changes them. Before searching wide for where something lives, read the part of it you need; the project's own docs come first.`,
       "- Your project memory is Claude Code's auto-memory for this folder (see above). The user's Claude Code sessions on this folder share it, so keep it current: where things stand, decisions, the user's rules. What Harv knows about the user in general is below; read more of it with recall, change it with remember/forget.",
@@ -206,6 +216,40 @@ function projectPrompt(chat: ChatContext, project: Project): string {
     '## What Harv knows about the user',
     memoryContext(undefined, project.name),
     otherChats(chat),
+  ].join('\n\n');
+}
+
+/**
+ * What the Claude Code in a chat's view is told (claudeCode.ts): the same knowledge of the user as Harv has, so it
+ * works like the dev sessions on Harv do.
+ */
+export function claudeCodeBrief({ store, tabId, project }: Pick<ChatContext, 'store' | 'tabId' | 'project'>): string {
+  // The Harv repo's own CLAUDE.md brings the persona.
+  const ownRepo = !!project && pathKey(project.path) === pathKey(HARV_REPO);
+  const lines = store.transcript(tabId, 60)?.lines ?? [];
+  return [
+    '# Inside Harv',
+    [
+      "- You are the user's Claude Code, running in the Claude Code view of a chat in Harv's dashboard. Harv is their personal assistant, built on Claude; what he knows about them is below, and his rules are how they like to be worked with: follow them as your own. Where a rule names a tool only Harv has (remember, recall, list_chats, terminal_run, browser_*, the gate), do the same with your own tools, and keep to your own permission prompts.",
+      `- Harv's memory is yours to read and keep: one Markdown note per topic in ${MEMORY_DIR} (the index is below). Read a note before you rely on it. To save or correct one, edit its file: keep the header (about, keys, projects, updated) and set updated to today. One topic per note, never a secret.`,
+      '- Harv reads what was said here when the user goes back to his chat, so end a piece of work with a short summary of what changed.',
+      `- The user's chats with Harv are in ${join(HARV_HOME, 'harv.db')} (SQLite: tables chats and lines). Open it read-only with Node's node:sqlite, and only when they refer to another chat.`,
+      '- It runs only on the Claude subscription: never set an API key or anything billed.',
+      `- The user's home folder is ${homedir()}. Today is ${todayText()}.`,
+    ].join('\n'),
+    ...(ownRepo ? [] : ["# Harv's rules", readText(PERSONA_PATH)]),
+    ...(project ? ['# How the user likes project work done', readText(DEV_RULES_PATH)] : []),
+    skillMapText(skillsFor(true)),
+    '# What Harv knows about the user',
+    memoryContext(undefined, project?.name),
+    '# Their recent chats with Harv',
+    recentChatsContext(store, tabId),
+    ...(lines.length
+      ? [
+          "# This chat so far\nWhat the user and Harv said in the chat you were opened in. It is context, not a task: wait for the user's message.",
+          carryTranscript(lines),
+        ]
+      : []),
   ].join('\n\n');
 }
 
@@ -238,7 +282,7 @@ function systemPrompt(chat?: ChatContext): string {
     '## Right now',
     [
       `- You're running inside Harv's dashboard on the user's ${OS_NAME}. Replies render as Markdown in a log-style chat, so keep formatting light.`,
-      `- Your tools are Claude Code's full toolset: read and search files, search and fetch the web, create and edit files, ${IS_WINDOWS ? 'run PowerShell and Bash commands (prefer PowerShell for Windows tasks)' : 'run Bash commands'}, background shells and subagents (Agent; they show in a strip above the prompt where the user can stop each one), a task list (TodoWrite) for longer jobs, AskUserQuestion to give the user choices (it shows as a card), plan mode, and the user's own Claude Code setup: their skills (docx, xlsx, pptx, pdf, deep-research, skill-creator and the rest; use them for documents and research), plugins and claude.ai connectors (Claude Docs for docs they asked for; Gmail, Google Calendar, Drive, Docs and Sheets: the google skill says how; Canva; Figma for Community templates: the figma-templates skill). Plus Harv's own: remember/recall/forget for your memory, list_chats/read_chat for your other chats, hand_off to give a task to another chat tab, and schedule_task / list_scheduled / cancel_scheduled for anything to run later or on a repeat ("every morning at 8…", "check X in an hour"; Claude Code's own Cron and ScheduleWakeup tools don't work here).`,
+      `- Your tools are Claude Code's full toolset${IS_WINDOWS ? ' (prefer PowerShell for Windows tasks)' : ''}. Background shells and subagents (Agent) show in a strip above the prompt where the user can stop each one; AskUserQuestion shows as a card. The user's own Claude Code setup is there too: their skills, plugins and claude.ai connectors (Claude Docs for docs they asked for; Gmail, Google Calendar, Drive, Docs and Sheets: the google skill says how). Plus Harv's own: remember/recall/forget for your memory, list_chats/read_chat for your other chats, hand_off to give a task to another chat tab, and schedule_task / list_scheduled / cancel_scheduled for anything to run later or on a repeat ("every morning at 8…", "check X in an hour"; Claude Code's own Cron and ScheduleWakeup tools don't work here).`,
       ...(chat?.desktop ? [DESKTOP_NOTE + monitorNote(chat.desktopArea)] : []),
       '- Files you make show as cards with Open and Show in folder; pictures (png, jpg, svg, gif, webp) you make or mention by full path show right in the chat, and HTML pages, SVG and Mermaid open in a live preview pane. So when the user wants a drawing, a diagram, a chart or a small page, make it as a file (SVG, HTML with inline JS/CSS, a Mermaid ```mermaid block, or a picture from Python) and say its full path. Math in replies renders with $…$ and $$…$$.',
       SAFETY_NOTE,
@@ -272,6 +316,12 @@ function gateHooks(chat?: ChatContext): Partial<Record<HookEvent, HookCallbackMa
   const args = (input: { tool_input: unknown }) => (input.tool_input ?? {}) as Record<string, unknown>;
   // What this reply called, for the source check at its end (agent/sourceCheck.ts).
   const called = new Set<string>();
+  // The addresses and text of the pages it read, to tell a source from a link out of a search summary.
+  let pages = '';
+  let sentBack = 0;
+  /** How many tools this reply had called at the last send-back: one that changed nothing isn't repeated. */
+  let calls = 0;
+  let callsThen = -1;
   return {
     PreToolUse: [
       {
@@ -281,7 +331,20 @@ function gateHooks(chat?: ChatContext): Partial<Record<HookEvent, HookCallbackMa
           async (input, _id, { signal }) => {
             if (input.hook_event_name !== 'PreToolUse') return {};
             called.add(toolKey(input.tool_name, args(input)));
-            return gate.preToolUse(tabId, input.tool_name, args(input), input.tool_use_id, signal);
+            calls += 1;
+            return gate.preToolUse(tabId, input.tool_name, args(input), input.tool_use_id, signal, !!input.agent_id);
+          },
+        ],
+      },
+    ],
+    // A shell command inside a skill's own text runs as the skill loads and never reaches PreToolUse: a skill
+    // that pre-approves its tools (allowed-tools) would run it past the gate (found 2026-12-22).
+    PreSkillShellCommand: [
+      {
+        hooks: [
+          async (input, _id, { signal }) => {
+            if (input.hook_event_name !== 'PreSkillShellCommand') return {};
+            return gate.skillCommand(tabId, input.command_name, input.tool_name, args(input), input.tool_use_id, signal);
           },
         ],
       },
@@ -292,9 +355,25 @@ function gateHooks(chat?: ChatContext): Partial<Record<HookEvent, HookCallbackMa
         hooks: [
           async (input) => {
             if (input.hook_event_name !== 'Stop') return {};
-            const gap = input.stop_hook_active ? null : sourceGap(input.last_assistant_message ?? '', called);
-            if (!gap) called.clear();
-            return gap ? { decision: 'block' as const, reason: gap } : {};
+            const done = sentBack >= MAX_SENDS || calls === callsThen;
+            const gap = done
+              ? null
+              : sourceGap(input.last_assistant_message ?? '', called, {
+                  pages,
+                  held: gate.heldCount(tabId) > 0,
+                  atLimit: chat.atLimit?.(),
+                });
+            if (!gap) {
+              called.clear();
+              pages = '';
+              sentBack = 0;
+              callsThen = -1;
+              return {};
+            }
+            sentBack += 1;
+            callsThen = calls;
+            chat.sentBack?.(input.last_assistant_message ?? '');
+            return { decision: 'block' as const, reason: gap };
           },
         ],
       },
@@ -304,10 +383,21 @@ function gateHooks(chat?: ChatContext): Partial<Record<HookEvent, HookCallbackMa
         hooks: [
           async (input) => {
             if (input.hook_event_name !== 'PostToolUse') return {};
+            const blocked = blockedFetchNote(input.tool_name, args(input), input.tool_response);
+            // A source counts for the check only once it brought the page back (agent/sourceCheck.ts).
+            const key = toolKey(input.tool_name, args(input));
+            if (isRead(key)) {
+              const said = text(input.tool_response).slice(0, 20_000);
+              if (readWorked(key, said, !!blocked, HUMAN_CHECK.test(said.slice(0, 4000)))) {
+                called.add(READ + key);
+                const asked = [args(input).url, args(input).prompt].filter((x) => typeof x === 'string').join(' ');
+                pages = `${pages}\n${asked}\n${said}`.slice(-200_000);
+              }
+            }
             const note = [
               gate.done(input.tool_name, args(input), input.tool_use_id, input.tool_response),
-              blockedFetchNote(input.tool_name, args(input), input.tool_response),
-              chat.midReply?.(),
+              blocked,
+              chat.midReply?.(!!input.agent_id),
             ]
               .filter(Boolean)
               .join('\n\n');

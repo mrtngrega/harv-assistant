@@ -4,7 +4,7 @@ import { hostname } from 'node:os';
 import { join } from 'node:path';
 import Fastify from 'fastify';
 import websocket from '@fastify/websocket';
-import { SERVER_PORT, isIncognito, terminalId, terminalTabOf, type ServerMessage } from '@harv/shared';
+import { SERVER_PORT, claudeTerminalId, isIncognito, terminalId, terminalTabOf, type ServerMessage } from '@harv/shared';
 import { loadCatalog } from './agent/catalog.ts';
 import { findTab, type OpenTab } from './agent/chatTools.ts';
 import { ChatManager } from './agent/manager.ts';
@@ -13,6 +13,8 @@ import { hasBattery } from './metrics/system.ts';
 import { ensureLhmRunning } from './metrics/lhmLauncher.ts';
 import { stripBilledCredentials } from './env.ts';
 import { ensureHarvHome, HARV_HOME } from './paths.ts';
+import { WORKSPACE } from './safety/paths.ts';
+import { IS_WINDOWS } from './platform.ts';
 import { SafetyGate } from './safety/gate.ts';
 import { Router } from './router/router.ts';
 import { ActionStore } from './store/actions.ts';
@@ -21,15 +23,18 @@ import { withIncognito } from './store/incognito.ts';
 import { deleteIncognitoAttachments } from './agent/attachments.ts';
 import { RouteStore } from './store/routes.ts';
 import { UsageMeter } from './usage/meter.ts';
+import { TokenCounter, windowOf } from './usage/tokens.ts';
 import { loadSettings, onSettingsBroken, onSettingsChange, workDir } from './settings.ts';
 import { pruneBackups } from './safety/backup.ts';
 import { loadUi, resetUi } from './ui.ts';
 import { BrowserHost } from './tools/browserHost.ts';
 import { GeminiImages, GeminiProblem } from './tools/gemini.ts';
-import { grantDesktop, pinWindows, WindowsMcp } from './tools/windowsMcp.ts';
+import { grantDesktop, pinWindows, watchLaunch, WindowsMcp } from './tools/windowsMcp.ts';
 import { HarvBrowser } from './tools/harvBrowser.ts';
 import { cleanPath } from './tools/files.ts';
 import { TerminalManager } from './tools/terminal.ts';
+import { asksOnScreen, ClaudeCode } from './agent/claudeCode.ts';
+import { claudeCodeBrief } from './agent/options.ts';
 import { startWatchdog } from './watchdog/monitor.ts';
 import { sweepClips } from './voice/clips.ts';
 import { GpuBusy } from './voice/gpuBusy.ts';
@@ -50,6 +55,9 @@ ensureHarvHome();
 
 /** Sent in hello: the dashboard asks "continue or new session?" once per server start. */
 const STARTED_AT = Date.now();
+/** Start-up timing, logged once at listen (the speed round, 2026-12-13): ms since the process began. */
+const startMarks: Record<string, number> = { imported: Math.round(performance.now()) };
+const mark = (name: string) => void (startMarks[name] = Math.round(performance.now()));
 // Two lines per request buried the real messages (8 in 10,600) and grew harv.log ~10 MB a day
 // (the full review, D7): only failed requests are logged (the onResponse hook below).
 const app = Fastify({ logger: { level: 'info' }, disableRequestLogging: true });
@@ -122,6 +130,7 @@ onSettingsBroken((problem) => {
   });
 });
 const store = withIncognito(new ChatStore(join(HARV_HOME, 'harv.db')));
+mark('watchdog');
 const actions = new ActionStore(join(HARV_HOME, 'harv.db'));
 // Incognito chats end with Harv: what a crash left of one goes now.
 actions.forgetIncognito();
@@ -145,7 +154,7 @@ function cleanBackups() {
 }
 setTimeout(cleanBackups, 60_000).unref();
 setInterval(cleanBackups, 6 * 60 * 60 * 1000).unref();
-const gate = new SafetyGate(actions, {
+const gate: SafetyGate = new SafetyGate(actions, {
   broadcast,
   notice: (tabId, message) => chats.notice(tabId, message),
   onChange: () => chats.refreshStatus(),
@@ -156,11 +165,14 @@ const gate = new SafetyGate(actions, {
   // Files and folders the user attached in a chat: trusted there (the user's wish, 2026-10-26).
   attachedOf: (tabId) => store.attachedPaths(tabId),
   onPlanMode: (tabId, on) => chats.planningChanged(tabId, on),
+  // A helper still at work keeps the user's yes after the reply that started it ended (a real chat, 2026-12-13).
+  helpersRunning: (tabId): boolean => chats.helpersRunning(tabId),
   // Desktop control keeps to one monitor (docs/PLAN.md §6t item 1 "Monitors"); windowsMcp is set up below.
   desktopArea: () => (loadSettings().desktopControl ? windowsMcp.area() : null),
   desktopGrant: grantDesktop,
   desktopPin: pinWindows,
-  // The user's own messages from the saved chat: their job and access count after a restart and from the other computer.
+  ...(IS_WINDOWS ? { desktopWatch: watchLaunch } : {}),
+  // The user's own messages from the saved chat: their job and access count after a restart.
   userMessages: (tabId, limit) => store.userMessages(tabId, limit),
 });
 // Harv says what he'll do before his first tool call (the user's report note, 2026-11-17).
@@ -176,7 +188,10 @@ const meter = new UsageMeter(
     onWarning: (warning) => {
       broadcast({ type: 'usage.warning', warning });
     },
-    onReading: (meters) => routes.logMeter(meters),
+    onReading: (meters) => {
+      routes.logMeter(meters);
+      void countTokens();
+    },
   },
   () => routes.summary(),
   undefined,
@@ -185,18 +200,38 @@ const meter = new UsageMeter(
     return { session: s.warnSession, weekly: s.warnWeekly };
   },
 );
+// The new tokens of each plan window (docs/PLAN.md §5b).
+const tokenCounter = new TokenCounter();
+meter.tokensOf = (m) => {
+  const since = windowOf(m);
+  return since === undefined ? undefined : tokenCounter.since(since);
+};
+async function countTokens() {
+  await tokenCounter.scan();
+  meter.publish();
+}
+/** The folder a chat works in: its project's, else the user's default folder. */
+const chatFolder = (tabId: string) => {
+  const project = store.projectOf(tabId);
+  return project && existsSync(project.path) ? project.path : workDir();
+};
+// A chat's Claude Code view: the user's own Claude Code in a pseudo-terminal (docs/PLAN.md §6ah).
+const claudeCode = new ClaudeCode({
+  folder: (tabId) => chatFolder(tabId) || WORKSPACE,
+  brief: (tabId) => claudeCodeBrief({ store, tabId, project: store.projectOf(tabId) ?? undefined }),
+  accent: () => loadSettings().accent,
+});
 // Each chat's terminal (its view menu); saved in ~/.harv/terminals across restarts.
 const terminals = new TerminalManager(
   {
-    data: (id, data) => broadcast({ type: 'term.data', id, data }),
+    data: (id, data, reset) => broadcast({ type: 'term.data', id, data, ...(reset ? { reset } : {}) }),
     exit: (id, code) => broadcast({ type: 'term.exit', id, code }),
   },
   join(HARV_HOME, 'terminals'),
   // A project chat's terminal opens in the project.
-  (id) => {
-    const project = store.projectOf(id.slice('terminal-'.length));
-    return project && existsSync(project.path) ? project.path : workDir();
-  },
+  (id) => chatFolder(id.slice('terminal-'.length)),
+  undefined,
+  (chatId) => claudeCode.launch(chatId),
 );
 
 const router = new Router(
@@ -221,7 +256,9 @@ const chats = new ChatManager(
   },
   (status) => broadcast({ type: 'harv.status', status, detail: chats.statusDetail }),
 );
+mark('chats');
 // Scheduled tasks (docs/PLAN.md §6s C4): run by this server, on this device.
+mark('schedule');
 const scheduler = new Scheduler(
   join(HARV_HOME, 'harv.db'),
   { run: (task, late) => chats.runScheduled(task, late), broadcast },
@@ -231,6 +268,7 @@ chats.schedules = scheduler;
 chats.onDeleted = (tabId) => actions.forgetChat(tabId);
 // Harv's terminal_run / terminal_read: the chat's own terminal, shown in the dashboard while Harv uses it.
 // Harv's generate_image: pictures from the Gemini website on Harv's own Chrome profile (docs/PLAN.md §6w).
+mark('tools');
 const gemini = new GeminiImages();
 // Desktop control (docs/PLAN.md §6t item 1): Windows-MCP on Windows, when
 // the user turned it on here. Switching it (or a finished install) restarts each chat's session after its reply.
@@ -291,13 +329,14 @@ chats.images = {
   },
 };
 // Harv's browser (docs/PLAN.md §6x): in the app, driven through its dashboard's connection.
+mark('browser');
 const browserHost = new BrowserHost();
 /** How long the browser tab says "Harv is using the browser" after Harv's last action. */
 const BROWSER_BUSY_MS = 6000;
 chats.browser = new HarvBrowser(
   browserHost,
   () => broadcast({ type: 'browser.busy', until: Date.now() + BROWSER_BUSY_MS }),
-  (tabId) => broadcast({ type: 'browser.show', tabId }),
+  (tabId, front) => broadcast({ type: 'browser.show', tabId, ...(front ? { front } : {}) }),
 );
 /** The open chats (saved ones and blank tabs), for using another chat's terminal. */
 const openTabs = (): OpenTab[] => {
@@ -341,7 +380,37 @@ chats.terminal = {
     const own = !chat && target.id !== tabId ? terminals.read(terminalId(tabId), lines) : undefined;
     return terminals.read(terminalId(target.id), lines) ?? own ?? "That chat's terminal isn't open; terminal_run starts it.";
   },
+  async openClaude(tabId, task) {
+    if (isIncognito(tabId)) return "Claude Code keeps its sessions, so an incognito chat doesn't have it.";
+    const id = claudeTerminalId(tabId);
+    // A task for it comes only from a message the user typed or said here, never from a schedule or a hand-off.
+    if (task && !gate.typedTurn(tabId)) return 'Not sent: only a message of the user in this chat can give Claude Code a task.';
+    const open = terminals.running(id);
+    if (task && !open) claudeCode.startWith(tabId, task);
+    try {
+      terminals.attach(id);
+      // Left for the shell with /exit: Claude Code again.
+      if (!terminals.running(id)) terminals.restartClaude(id);
+    } catch (err) {
+      return (err as Error).message;
+    }
+    broadcast({ type: 'claude.show', tabId });
+    if (!task) return 'The Claude Code view is open in this chat.';
+    if (!open)
+      return 'The Claude Code view is open in this chat and starts with that task. In a folder it has never worked in, it first asks the user to trust it.';
+    if (asksOnScreen(terminals.read(id, 40) ?? '') || !claudeCode.idle(tabId))
+      return "The view is open, but the task was not sent: Claude Code is busy or waits for the user's answer. Say so; they can give it the task there.";
+    await terminals.paste(id, task);
+    return 'The Claude Code view is open in this chat and has the task.';
+  },
+  readClaude(tabId) {
+    const said = claudeCode.read(tabId);
+    const screen = terminals.running(claudeTerminalId(tabId)) ? terminals.read(claudeTerminalId(tabId), 45) : undefined;
+    if (!said && !screen) return "This chat's Claude Code view hasn't been used; claude_code opens it.";
+    return [said && `Said there:\n${said}`, screen ? `Its screen now:\n${screen}` : 'It is not running now.'].filter(Boolean).join('\n\n');
+  },
 };
+chats.claudeNews = (tabId) => claudeCode.news(tabId);
 // "Reopen tabs" off: Harv starts with no tabs (the chats stay in history).
 if (!loadSettings().restoreTabs) {
   for (const c of store.openChats()) store.setOpen(c.id, false);
@@ -349,7 +418,7 @@ if (!loadSettings().restoreTabs) {
 }
 // Terminals of chats closed while Harv was off aren't coming back.
 {
-  const live = new Set([...store.openChats().map((c) => c.id), ...loadUi().blanks].map(terminalId));
+  const live = new Set([...store.openChats().map((c) => c.id), ...loadUi().blanks].flatMap((id) => [terminalId(id), claudeTerminalId(id)]));
   terminals.prune((id) => live.has(id));
 }
 
@@ -397,8 +466,12 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGBREAK'] as const) {
 }
 
 // Localhost only: Harv controls this PC, so it must never be reachable from the network.
+mark('set up');
 await app.listen({ host: '127.0.0.1', port: SERVER_PORT });
+mark('listening');
 await metrics.start();
+mark('metrics');
+app.log.info(startMarks, 'Start-up timing (ms since the process began)');
 // Whisper and Harv's voice stay off the graphics card beside Resolve or a game (the full review, K2).
 const gpu = new GpuBusy();
 metrics.onSnapshot((s) => gpu.tick(s.gpu?.load));

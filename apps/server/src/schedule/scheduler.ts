@@ -17,9 +17,11 @@ type Row = {
   last_at: number | null;
   created: number;
   device: string;
+  own_session: number | null;
 };
 
 const toTask = (r: Row): ScheduledTask => ({
+  ...(r.own_session ? { ownSession: true } : {}),
   id: r.id,
   tabId: r.tab_id,
   title: r.title,
@@ -56,6 +58,8 @@ export class Scheduler {
       id TEXT PRIMARY KEY, tab_id TEXT NOT NULL, title TEXT NOT NULL, prompt TEXT NOT NULL,
       schedule TEXT NOT NULL, next_at INTEGER, last_at INTEGER, created INTEGER NOT NULL, device TEXT NOT NULL
     )`);
+    const columns = this.db.prepare('PRAGMA table_info(schedules)').all() as { name: string }[];
+    if (!columns.some((c) => c.name === 'own_session')) this.db.exec('ALTER TABLE schedules ADD COLUMN own_session INTEGER');
   }
 
   list(): ScheduledTask[] {
@@ -66,16 +70,32 @@ export class Scheduler {
     this.hooks.broadcast({ type: 'schedules', tasks: this.list() });
   }
 
-  /** The schedule_task tool: returns what to tell the model. */
-  add(tabId: string, title: string, prompt: string, input: ScheduleInput): string {
+  /**
+   * The schedule_task tool: returns what to tell the model. `ownSession` left out: a repeating check
+   * (every N minutes) runs in a session of its own, anything else as a turn of the chat.
+   */
+  add(tabId: string, title: string, prompt: string, input: ScheduleInput, ownSession?: boolean): string {
     const now = this.now();
     const schedule = parseSchedule(input, now);
     if ('error' in schedule) return `Not scheduled: ${schedule.error}`;
     const id = randomUUID().slice(0, 8);
     const nextAt = nextRun(schedule, now, now);
+    const own = ownSession ?? input.every_minutes != null;
     this.db
-      .prepare('INSERT INTO schedules (id, tab_id, title, prompt, schedule, next_at, created, device) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(id, tabId, title.trim().slice(0, 60) || prompt.slice(0, 40), prompt, JSON.stringify(schedule), nextAt, now, this.device);
+      .prepare(
+        'INSERT INTO schedules (id, tab_id, title, prompt, schedule, next_at, created, device, own_session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      )
+      .run(
+        id,
+        tabId,
+        title.trim().slice(0, 60) || prompt.slice(0, 40),
+        prompt,
+        JSON.stringify(schedule),
+        nextAt,
+        now,
+        this.device,
+        own ? 1 : 0,
+      );
     this.publish();
     const next = nextAt
       ? new Date(nextAt).toLocaleString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -87,7 +107,10 @@ export class Scheduler {
       hour: '2-digit',
       minute: '2-digit',
     });
-    return `Scheduled (id ${id}): ${describeSchedule(schedule)}, first run ${next} (it's ${clock} now), as a turn in this chat on this device (it runs while Harv is on; a run missed while it's off happens once when it starts). The user sees it in Settings › Scheduled tasks and can cancel it there.`;
+    const how = own
+      ? 'each run is a short session of its own (the prompt and its last results, not this conversation), and its answer is posted in this chat'
+      : 'as a turn in this chat';
+    return `Scheduled (id ${id}): ${describeSchedule(schedule)}, first run ${next} (it's ${clock} now), ${how}, on this device (it runs while Harv is on; a run missed while it's off happens once when it starts). The user sees it in Settings › Scheduled tasks and can cancel it there.`;
   }
 
   /** The list_scheduled tool. */

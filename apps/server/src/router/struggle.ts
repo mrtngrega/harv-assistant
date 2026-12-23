@@ -1,10 +1,11 @@
 /**
  * Notices when a reply is going badly, so AUTO can step up mid-reply (docs/PLAN.md §5, "quality
  * nets"; built 2026-10-29, the user's pick: quality over saving usage). Signals, in one reply:
- * - tests, a build or a script failing (a test runner's "3 failed", a traceback, a type error): at once;
- * - two failed tool calls in a row (a command that errors, an edit that can't apply);
- * - Harv saying it isn't sure or that its fix didn't work, after a failed tool call.
- * A tool call that works clears the count. Searches that find nothing (grep's exit code 1) aren't failures.
+ * - the same tests, build or script failing a third time (a test runner's "3 failed", a traceback, a type
+ *   error); edits in between don't reset it, a clean run of it does;
+ * - three failed tool calls in a row (a command that errors, an edit that can't apply);
+ * - Harv saying it isn't sure or that its fix didn't work, after failing twice.
+ * A tool call that works clears the row. Searches that find nothing (grep's exit code 1) aren't failures.
  */
 import { SAY_FIRST_TAG } from '../safety/sayFirst.ts';
 
@@ -23,12 +24,18 @@ const SEARCH =
 const STUCK =
   /\b(i'?m not sure (why|what|how)|i am not sure (why|what|how)|not certain (why|what)|i can'?t (figure out|tell why|see why)|unclear why|(still|keeps?) (fail(s|ing)?|broken|erroring)|(that|this) didn'?t (work|fix it|help)|doesn'?t seem to (work|help))\b/i;
 
-/** How many failures in a row make a step up. */
-const IN_A_ROW = 2;
+/**
+ * How many failures make a step up (the user, 2026-12-13: "step up on the third failure"; one failing
+ * test run that the next edit fixed stepped opus·medium up to high in the car radio chat).
+ */
+const STEP_AT = 3;
 
 export class StruggleWatch {
   private commands = new Map<string, string>();
   private fails = 0;
+  /** Runs of the same test, build or script that broke; edits in between don't reset it, a clean run does. */
+  private broken = 0;
+  private brokenWhat = '';
   private lastFailed = false;
   private lastBad = false;
 
@@ -41,6 +48,8 @@ export class StruggleWatch {
   reset(): void {
     this.commands.clear();
     this.fails = 0;
+    this.broken = 0;
+    this.brokenWhat = '';
     this.lastFailed = false;
     this.lastBad = false;
   }
@@ -59,26 +68,38 @@ export class StruggleWatch {
     const broke = BROKE.test(output.slice(-20_000));
     const search = !!command && SEARCH.test(command);
     this.lastBad = (broke && !!command && !search) || (isError && !search);
-    if (broke && command && !search) return this.step(`${what(command)} failed`);
+    if (broke && command && !search) {
+      this.lastFailed = true;
+      if (what(command) !== this.brokenWhat) {
+        this.brokenWhat = what(command);
+        this.broken = 0;
+      }
+      this.broken += 1;
+      return this.broken >= STEP_AT ? this.step(`${this.brokenWhat} failed ${this.broken} times`) : null;
+    }
     if (!isError || search) {
+      if (command && !search && what(command) === this.brokenWhat) this.broken = 0;
       this.fails = 0;
       this.lastFailed = false;
       return null;
     }
     this.fails += 1;
     this.lastFailed = true;
-    if (this.fails >= IN_A_ROW) return this.step(`${this.fails} tool calls failed in a row`);
+    if (this.fails >= STEP_AT) return this.step(`${this.fails} tool calls failed in a row`);
     return null;
   }
 
   /** Something Harv wrote mid-reply. Returns why to step up, or null. */
   said(text: string): string | null {
-    if (!this.lastFailed || !STUCK.test(text)) return null;
-    return this.step('it got stuck after a failure');
+    // Saying it's stuck counts once it has failed twice: one failure and a "that didn't work" is a normal step.
+    if (!this.lastFailed || Math.max(this.fails, this.broken) < STEP_AT - 1 || !STUCK.test(text)) return null;
+    return this.step('it got stuck after failing twice');
   }
 
   private step(why: string): string {
     this.fails = 0;
+    this.broken = 0;
+    this.brokenWhat = '';
     this.lastFailed = false;
     return why;
   }

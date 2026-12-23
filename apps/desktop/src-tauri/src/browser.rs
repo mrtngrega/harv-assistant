@@ -382,6 +382,8 @@ fn make_view(app: &AppHandle, id: u32, url: Url) -> Result<(), String> {
     let loads = app.clone();
     let popups = app.clone();
     let builder = WebviewBuilder::new(label.clone(), WebviewUrl::External(url))
+        // A new page takes the keyboard by default, also behind the chat the user is typing in (2026-12-20).
+        .focused(false)
         .data_directory(data)
         .on_document_title_changed(move |_view, title| {
             titles

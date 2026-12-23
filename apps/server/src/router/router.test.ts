@@ -577,8 +577,11 @@ describe('the gate sending a call back to say first is not a failure', () => {
     expect(w.toolResult('b', true, 'Permission denied')).toBeNull();
     expect(w.toolResult('c', true, say)).toBeNull();
     w.toolUse('d', 'mkdir /locked/b');
-    // Only now two real failures in a row.
-    expect(w.toolResult('d', true, 'Permission denied')).toMatch(/2 tool calls failed/);
+    expect(w.toolResult('d', true, 'Permission denied')).toBeNull();
+    expect(w.toolResult('e', true, say)).toBeNull();
+    w.toolUse('f', 'mkdir /locked/c');
+    // Only now three real failures in a row.
+    expect(w.toolResult('f', true, 'Permission denied')).toMatch(/3 tool calls failed/);
   });
 });
 
@@ -618,7 +621,8 @@ describe('memory notes by topic (the user, 2026-11-20: "knows everything that is
     expect(first.memories).toEqual(['smartwatches']);
     expect((classify.mock.calls[0] as unknown[])[6]).toEqual([{ name: 'smartwatches', about: 'the smartwatch hunt' }]);
     const next = await router.route('t', 'and the second one?');
-    expect(next.memories).toBeUndefined();
+    // A follow-up stays on its topic: an empty list, so no word match hints at another note.
+    expect(next.memories).toEqual([]);
   });
 });
 
@@ -644,5 +648,99 @@ describe('a long chat stays on its model', () => {
   it('never stays at xhigh or max, and an override still wins', async () => {
     expect(await ask({ last: { model: 'opus', effort: 'max' }, tokens: 245_000 })).toMatchObject(opus);
     expect((await ask({ last: opus, tokens: 245_000 }, 2, true, '/sonnet explain the tides')).model).toBe('sonnet');
+  });
+});
+
+// The speed round (2026-12-13): a repeating scheduled check sent the same words every run, and each
+// run waited ~3 s for the classifier.
+describe('the same message again', () => {
+  // Longer than a follow-up (160 characters), like the real scheduled prompts.
+  const check =
+    '[Scheduled task "iCloud originals download check"] Check the iCloud originals in the Pictures folder, count how many are still only in the cloud, and say how many are left and whether the download moves.';
+  it('is read once: a repeat reuses the classification, no Haiku call', async () => {
+    const { router, classify } = newRouter(vi.fn(async () => c(3)));
+    const first = await router.route('t', check);
+    vi.useFakeTimers({ now: Date.now() + 30 * 60_000 });
+    try {
+      const again = await router.route('t', check);
+      expect(classify).toHaveBeenCalledTimes(1);
+      expect(tag(again.decision)).toBe(tag(first.decision));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('a different message, one with files, or a day later is read again', async () => {
+    const { router, classify } = newRouter(vi.fn(async () => c(3)));
+    await router.route('t', check);
+    await router.route('t', `${check} Also list them.`);
+    expect(classify).toHaveBeenCalledTimes(2);
+    await router.route('t', check, [{ name: 'a.png', size: 10, path: 'C:/a.png' } as never]);
+    expect(classify).toHaveBeenCalledTimes(3);
+    vi.useFakeTimers({ now: Date.now() + 25 * 60 * 60_000 });
+    try {
+      await router.route('t', `${check} Also list them.`);
+      expect(classify).toHaveBeenCalledTimes(4);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('is per chat', async () => {
+    const { router, classify } = newRouter(vi.fn(async () => c(3)));
+    await router.route('a', check);
+    await router.route('b', check);
+    expect(classify).toHaveBeenCalledTimes(2);
+  });
+});
+
+// The speed round (2026-12-13): after a restart the router forgot every chat's task, so a short
+// follow-up ("is it done?") went to the classifier again.
+describe('after a restart', () => {
+  it('a follow-up keeps the task the log remembers, no classifier call', async () => {
+    const { router, log } = newRouter(vi.fn(async () => c(4)));
+    await router.route('t', 'refactor the whole sync engine so that chunks are sealed per device and replayed in order on the other side');
+    const restarted = newRouter(vi.fn(async () => c(1)));
+    const again = new Router(
+      log,
+      restarted.classify,
+      undefined,
+      undefined,
+      (p) => skillsFor(p, () => true),
+      () => [],
+    );
+    const r = await again.route('t', 'is it done?');
+    expect(restarted.classify).not.toHaveBeenCalled();
+    expect(r.decision).toMatchObject({ model: 'opus', effort: 'medium', source: 'followup' });
+  });
+  it('an old task, small talk or another chat is not reused', async () => {
+    const { router, log } = newRouter(vi.fn(async () => c(4)));
+    await router.route('t', 'refactor the whole sync engine so that chunks are sealed per device and replayed in order on the other side');
+    await router.route('u', 'hi');
+    const classify = vi.fn(async () => c(2));
+    const again = new Router(
+      log,
+      classify,
+      undefined,
+      undefined,
+      (p) => skillsFor(p, () => true),
+      () => [],
+    );
+    await again.route('u', 'what is the capital of Peru?');
+    await again.route('v', 'what is the capital of Peru?');
+    expect(classify).toHaveBeenCalledTimes(2);
+    vi.useFakeTimers({ now: Date.now() + 25 * 60_000 });
+    try {
+      const later = new Router(
+        log,
+        classify,
+        undefined,
+        undefined,
+        (p) => skillsFor(p, () => true),
+        () => [],
+      );
+      await later.route('t', 'is it done?');
+      expect(classify).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

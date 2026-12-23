@@ -17,7 +17,7 @@ const opened = await click('Expand history');
 await app.sleep(600);
 const before = await groups();
 console.log('before', JSON.stringify(before));
-const dated = before.find((g) => !/^(Pinned|Projects)/.test(g.head));
+const dated = before.find((g) => !/^(Pinned|Projects|Chats)/.test(g.head));
 let ok = true;
 const check = (name, pass) => {
   console.log(pass ? 'ok  ' : 'FAIL', name);

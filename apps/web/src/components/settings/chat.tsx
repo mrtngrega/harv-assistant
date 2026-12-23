@@ -22,7 +22,7 @@ export function ChatSection() {
           <Toggle
             on={settings.showTags}
             label="Model tag on replies"
-            hint="The [sonnet·medium] after harv ›. Hover or click it to see why AUTO picked it."
+            hint="The [sonnet·medium] after Harv's name. Hover or click it to see why AUTO picked it."
             onChange={(showTags) => updateSettings({ showTags })}
           />
           <Choice

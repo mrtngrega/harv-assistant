@@ -1,6 +1,6 @@
 import { type ReactNode } from 'react';
-import type { ChatView, ToolKind } from '@harv/shared';
-import { chat, useChat } from '../../lib/chatStore.ts';
+import { isIncognito, type ChatView, type ToolKind } from '@harv/shared';
+import { chat, useChatSelect } from '../../lib/chatStore.ts';
 import { inApp } from '../../lib/desktop.ts';
 import { Rollout } from '../Rollout.tsx';
 import { Icon } from './explorer/icons.tsx';
@@ -13,8 +13,11 @@ export const TOOL_ICONS: Record<ChatView | 'settings', ReactNode> = {
   files: <Icon name="folder" size={14} />,
   settings: <Icon name="gear" size={12} />,
   browser: <Icon name="globe" size={14} />,
+  claude: <Icon name="spark" size={14} />,
 };
 
+/** One empty list for chats without tools, so the selectors see no change. */
+const NO_TOOLS: ToolKind[] = [];
 
 /** A non-chat tab in the chat bar (Settings). */
 export function SpecialTab({
@@ -63,13 +66,16 @@ export function SpecialTab({
   );
 }
 
-const VIEWS: { view: ChatView; label: string; short: string }[] = [
+const ALL_VIEWS: { view: ChatView; label: string; short: string }[] = [
   { view: 'chat', label: 'Chat', short: 'chat' },
   { view: 'files', label: 'File Explorer', short: 'files' },
   { view: 'terminal', label: 'Terminal', short: 'terminal' },
   // One browser for every chat (docs/PLAN.md §6x), only in the app (it's the app's own web views).
   ...(inApp ? [{ view: 'browser' as const, label: 'Browser', short: 'browser' }] : []),
+  { view: 'claude', label: 'Claude Code', short: 'claude code' },
 ];
+/** An incognito chat keeps nothing, and Claude Code keeps its sessions. */
+const viewsOf = (tabId: string) => (isIncognito(tabId) ? ALL_VIEWS.filter((v) => v.view !== 'claude') : ALL_VIEWS);
 
 /**
  * What a chat shows here. The layout is shared by every window, and the browser exists only in the
@@ -84,10 +90,9 @@ export function shownView(view: ChatView | undefined): ChatView {
  * 2026-11-09: behind "≡ chat ▾" nobody found them). Labels show on wide windows, icons always.
  */
 export function ViewSwitch({ tabId }: { tabId: string }) {
-  const { views, tools } = useChat();
-  const view = shownView(views[tabId]);
-  const open = tools[tabId] ?? [];
-  const now = VIEWS.find((v) => v.view === view) ?? VIEWS[0]!;
+  const [shownAs, open] = useChatSelect((s) => [s.views[tabId], s.tools[tabId] ?? NO_TOOLS] as const);
+  const view = shownView(shownAs);
+  const now = ALL_VIEWS.find((v) => v.view === view) ?? ALL_VIEWS[0]!;
   const others = open.filter((k) => k !== view).length;
   // Folded to what the chat shows; rolls out on hover over the tabs, which don't move (the user's wish, 2026-11-14).
   return (
@@ -118,7 +123,7 @@ function ViewRow({ tabId, view, open }: { tabId: string; view: ChatView; open: T
       aria-label="Show in this chat"
       className="flex flex-none items-center gap-0.5 rounded-lg border border-[rgb(220_232_245/0.12)] bg-[rgb(16_24_34/0.92)] p-0.5 shadow-lg backdrop-blur-md"
     >
-      {VIEWS.map((item) => {
+      {viewsOf(tabId).map((item) => {
         const running = item.view !== 'chat' && open.includes(item.view);
         return (
           <span key={item.view} className="group/view relative flex">
@@ -146,9 +151,9 @@ function ViewRow({ tabId, view, open }: { tabId: string; view: ChatView; open: T
                 aria-label={`Close ${item.label}`}
                 title={`Close ${item.label}`}
                 onClick={() => chat.closeTool(tabId, item.view as ToolKind)}
-                className="absolute -top-1.5 -right-1.5 hidden size-4 cursor-pointer place-items-center rounded-full bg-[rgb(16_24_34/0.95)] text-muted group-hover/view:grid hover:text-ink"
+                className="absolute -top-2 -right-2 z-10 hidden size-5 cursor-pointer place-items-center rounded-full border border-white/40 bg-[rgb(52_68_86)] text-ink shadow-md group-hover/view:grid hover:border-white/70 hover:bg-[rgb(84_104_126)]"
               >
-                <Icon name="close" size={8} />
+                <Icon name="close" size={11} strokeWidth={2.6} />
               </button>
             )}
           </span>
@@ -157,4 +162,3 @@ function ViewRow({ tabId, view, open }: { tabId: string; view: ChatView; open: T
     </div>
   );
 }
-

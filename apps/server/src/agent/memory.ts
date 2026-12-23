@@ -269,13 +269,16 @@ export interface MemorySeen {
  * hint line for the notes only a key word touched. Key words alone used to bring the whole note and were
  * mostly wrong (review of 20–26 Nov: "stock volume bar" → investing, "menu windows" → the notebook's Windows
  * apps, "send Hi on Discord" → email), so Harv now decides from the hint and recalls the note when it fits,
- * as Claude Code reads its own memory files. Null when nothing new is needed.
+ * as Claude Code reads its own memory files. No hints when the classifier read the message (`picked` given, even
+ * empty): it saw every note's line and the chat's topic, and the hints it had passed over were noise (44 of them
+ * since 26 Nov: one useful, and "how do i turn off my hud" in a chat about a game answered about his car, 2026-12-19).
+ * Null when nothing new is needed.
  */
-export function memoryNote(text: string, picked: readonly string[], seen: MemorySeen, dir = MEMORY_DIR): string | null {
+export function memoryNote(text: string, picked: readonly string[] | undefined, seen: MemorySeen, dir = MEMORY_DIR): string | null {
   const indexed = memoryIndex(dir);
-  const chosen = new Set(picked);
+  const chosen = new Set(picked ?? []);
   const full = indexed.filter((m) => chosen.has(m.name) && !seen.shown.has(m.name));
-  const hits = new Set(matchMemories(text, indexed));
+  const hits = new Set(picked ? [] : matchMemories(text, indexed));
   const hints = indexed.filter((m) => hits.has(m.name) && !chosen.has(m.name) && !seen.shown.has(m.name) && !seen.hinted.has(m.name));
   if (!full.length && !hints.length) return null;
   for (const m of full) seen.shown.add(m.name);

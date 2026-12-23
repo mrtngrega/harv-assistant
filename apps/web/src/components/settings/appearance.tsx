@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ACCENTS, DEFAULT_SETTINGS, type HarvSettings, type WallpaperInfo } from '@harv/shared';
+import { ACCENTS, DEFAULT_SETTINGS, TERMINAL_CURSORS, type HarvSettings, type WallpaperInfo } from '@harv/shared';
 import { inApp } from '../../lib/desktop.ts';
 import { playSound } from '../../lib/sound.ts';
 import { updateSettings, useBackground, useConnection, useSettings } from '../../lib/useHarvSocket.ts';
@@ -233,6 +233,43 @@ export function AppearanceSection() {
             hint="Subtle fades, pulses and bars. Off keeps everything still."
             onChange={(motion) => updateSettings({ motion })}
           />
+          <Toggle
+            on={settings.presence !== false}
+            label="Harv's face while he works"
+            hint="His face and moons in the chat, and the small face on the desktop while another window is in front. Off saves graphics power; the status line still says what he does. Kept per computer."
+            onChange={(presence) => updateSettings({ presence })}
+          />
+        </Sub>
+        <Sub title="Terminal and Claude Code">
+          <Slider
+            label="Text size"
+            value={settings.terminalSize}
+            min={10}
+            max={20}
+            step={1}
+            unit="px"
+            onChange={(terminalSize) => updateSettings({ terminalSize })}
+          />
+          <Toggle
+            on={settings.terminalGlass}
+            label="See-through"
+            hint="The glass shows behind the text. Off: a solid dark background. Both follow the accent colour. Kept per computer."
+            onChange={(terminalGlass) => updateSettings({ terminalGlass })}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="w-24 text-muted">Cursor</span>
+            {TERMINAL_CURSORS.map((c) => (
+              <button
+                key={c}
+                type="button"
+                aria-pressed={settings.terminalCursor === c}
+                onClick={() => updateSettings({ terminalCursor: c })}
+                className={`${BUTTON} ${settings.terminalCursor === c ? 'border-accent/60 text-accent' : ''}`}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
         </Sub>
         <Sub title="Notifications">
           <Toggle

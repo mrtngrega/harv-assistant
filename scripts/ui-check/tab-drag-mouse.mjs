@@ -14,10 +14,9 @@ await page.send('Page.addScriptToEvaluateOnNewDocument', {
   })();`,
 });
 await page.goto('http://127.0.0.1:4316/');
-const store = `(performance.getEntriesByType('resource').map((e) => e.name).find((n) => n.includes('/src/lib/chatStore.ts')))`;
-await page.eval(`import(${store}).then((m) => { for (let i = 0; i < 3; i++) m.chat.newTab(); return true; })`);
+await page.eval(`window.__harvLib('chatStore').then((m) => { for (let i = 0; i < 3; i++) m.chat.newTab(); return true; })`);
 await page.sleep(400);
-const ids = await page.eval(`import(${store}).then((m) => m.getChatState().tabs.slice(-4).map((t) => t.id))`);
+const ids = await page.eval(`window.__harvLib('chatStore').then((m) => m.getChatState().tabs.slice(-4).map((t) => t.id))`);
 const name = Object.fromEntries(ids.map((id, i) => [id, 'ABCD'[i]]));
 const order = async () =>
   (await page.eval(`[...document.querySelectorAll('[role=tablist] [data-tab]')].map((e) => e.dataset.tab)`))

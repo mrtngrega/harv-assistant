@@ -1,8 +1,8 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { StoredLine } from '@harv/shared';
+import { incognitoId, type StoredLine } from '@harv/shared';
 import { absoluteDates, listMemories, remember } from './memory.ts';
 import {
   applyExtract,
@@ -180,6 +180,26 @@ describe('MemoryCare', () => {
     expect(ask).toHaveBeenCalledTimes(1);
     expect(ask.mock.calls[0]![0]).toBe('haiku');
     c.stop();
+  });
+
+  // A real chat (2026-12-22): the laptop was switched off within the half hour, so it was never read.
+  it('a chat still waiting when Harv stops is read after the next start; an incognito one leaves no trace', async () => {
+    vi.useFakeTimers();
+    const first = care();
+    first.c.turnEnded('a');
+    first.c.turnEnded(incognitoId('b'));
+    first.c.stop();
+    expect(readFileSync(first.deps.statePath!, 'utf8')).not.toContain(incognitoId('b'));
+    const { c, ask } = care({ statePath: first.deps.statePath! });
+    c.start();
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 1000);
+    expect(ask).toHaveBeenCalledTimes(1);
+    c.stop();
+    const again = care({ statePath: first.deps.statePath! });
+    again.c.start();
+    await vi.advanceTimersByTimeAsync(QUIET_MS + 1000);
+    expect(again.ask).not.toHaveBeenCalled();
+    again.c.stop();
   });
 
   it('saves what the model found, says so in the chat, and reads only new turns next time', async () => {

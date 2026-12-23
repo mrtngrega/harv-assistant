@@ -6,7 +6,15 @@ import { IS_WINDOWS } from '../platform.ts';
 import { fullPath, isHarvData, isInside, isProgramDir, isSystemDir, isTempDir, loadSettings, WORKSPACE } from './paths.ts';
 import { BROWSER_TOOLS, classifyBrowser } from './browser.ts';
 import { classifyDesktop, isDesktopTool } from './desktop.ts';
-import { globMayReadSecret, reachesSecret, SECRET_EXCLUDE_GLOB, substitutionReadsSecret, withSecretExclusion } from './secrets.ts';
+import {
+  globMayReadSecret,
+  reachesSecret,
+  SECRET_EXCLUDE_GLOB,
+  substitutionReadsSecret,
+  withoutBrackets,
+  withoutPlainListings,
+  withSecretExclusion,
+} from './secrets.ts';
 import { expandVars, isSecretFile, walkCommand } from './targets.ts';
 import { wipeTarget } from './wipe.ts';
 import { judgeDisks } from './disks.ts';
@@ -364,8 +372,27 @@ export function blockedReason(what: string, instead = ''): string {
 
 // ── What really runs (the user's rule, 2026-11-09: blocks count only what runs) ──
 
+/**
+ * A variable that only shares a program's name (`$del.Count`, `$format = …`, "$rm files"): it runs nothing.
+ * The photos chat (2026-12-13): `"deleting $($del.Count) files confirmed on F: (same size)"` read as `del F:`.
+ * One run as a program (`& $del C:\\`, `$rm -rf /`) stays as it is.
+ */
+const NAMED_LIKE_A_PROGRAM =
+  /\$\{?(?:(?:script|global|local|private|using):)?(?:rm|rmdir|rd|ri|del|erase|format|dd|mkfs|diskpart|parted|fdisk)\b\}?/gi;
+const variablesAside = (text: string) =>
+  text.replace(NAMED_LIKE_A_PROGRAM, (name, at: number) => {
+    const before = text.slice(0, at);
+    const after = text.slice(at + name.length);
+    // Run as a program: at the start of a command, with an argument after it (not `=`, `|`, `)` or a comparison).
+    const called =
+      /(^|[\n;|&({.])\s*["']?$/.test(before) &&
+      /^["']?\s+(?!-(eq|ne|gt|lt|ge|le|and|or|is|in|match|like|join)\b)[^\s=|)}\];,+*<>]/i.test(after);
+    return called ? name : '$v';
+  });
+
 /** The first hard stop (or old block that asks now) in what would run. */
-function blockedIn(text: string): Verdict | null {
+function blockedIn(running: string): Verdict | null {
+  const text = variablesAside(running);
   for (const [re, what, kind] of BLOCKED_COMMANDS) {
     if (!re.test(text)) continue;
     if (kind === 'ask') return askFirst(`It ${what}.`, '');
@@ -1172,14 +1199,16 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
   // Judged from the starting folder only up to the first `cd`: after it the walk below knows where each
   // part runs (2026-11-25: `cd ~/tools/decomp/x && grep -rn y ../..` was read from the project as home).
   // The walk skips PowerShell's `$x = …` lines, so the parts before a `cd` are still read this way too.
-  const allParts = splitCommand(shell).map((segment) => words(segment).map(unquote));
+  const reading = ctx.shell === 'powershell' ? withoutPlainListings(shell) : shell;
+  const allParts = splitCommand(reading).map((segment) => words(segment).map(unquote));
   const firstCd = allParts.findIndex((ws) => /^(cd|chdir|set-location|sl|pushd)$/i.test(ws[0] ?? ''));
   const parts = firstCd < 0 ? allParts : allParts.slice(0, firstCd);
   if (
     mentionsSecret(shell, ctx.shell === 'powershell') ||
     reachesSecret(parts, cwd, ctx.shell === 'powershell') ||
     // The same, part by part where each really runs (after a `cd`, inside `bash -c` or `cmd /c`): the full review, S2.
-    reachesSecret(walkCommand(shell, cwd), cwd, ctx.shell === 'powershell') ||
+    reachesSecret(walkCommand(reading, cwd), cwd, ctx.shell === 'powershell') ||
+    (ctx.shell === 'powershell' && reachesSecret(walkCommand(withoutBrackets(reading), cwd), cwd, true)) ||
     substitutionReadsSecret(shell, cwd) ||
     bodies.some((b) => scriptPaths(b.text).some(isSensitivePath))
   ) {
@@ -1247,8 +1276,12 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
   // A `cd` could move a changing part into ~/.harv, so then the whole command counts.
   // `~/.harv/…` (not the workspace), or `~/.harv` itself (`cd ~/.harv && rm -rf backups`).
   // ~/.harv/tools is the skills' own tools (the full review, K17), free like the workspace.
-  const HARV_PATH = /\.harv(?:[\\/]+(?![\\/])(?!(?:workspace|tools)([\\/"'\s]|$))|[\\/]*(?=["'\s;&|)]|$))/i;
-  const harvIn = (text: string) => HARV_PATH.test(text) || pathsInCommand(text, cwd).some(isHarvData);
+  const HARV_PATH = /\.harv(?:[\\/]+(?![\\/])(?!(?:workspace|tools)(?![\w.$`*?{[-]))|[\\/]*(?=["'\s;&|)]|$))/i;
+  // …but from inside them (a `cd`, or the folder a normal chat starts in) any `..` can climb out to the rest of
+  // ~/.harv, however it is written (`$PWD/../backups`, `{../backups,x}`, `./../x`); `a..b` is a git range.
+  const inside = changesDir ? /\.harv[\\/]+(workspace|tools)(?![\w.-])/i.test(command) : isInside(cwd, WORKSPACE);
+  const climbs = inside && /(?<![\w.])\.\.(?![\w.])/.test(command);
+  const harvIn = (text: string) => climbs || HARV_PATH.test(text) || pathsInCommand(text, cwd).some(isHarvData);
   // A copy out of ~/.harv (a backup of harv.db to the temp folder) only reads Harv's data (2026-11-14 hold).
   const copiesOut = (s: string) => {
     const to = copyDestination(s);
@@ -1274,8 +1307,10 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
       !inert(s) &&
       (words(withoutAssignments(s) || s).some((w) => CHANGING_WORDS.has(unquote(w).toLowerCase())) || CHANGING_CMDLET.test(s)),
   );
-  const changesHarv = changesDir ? changingOwn && mentions(isHarvData, HARV_PATH) : segments.some((s) => changingPart(s) && harvIn(s));
-  if (changesHarv || ((writesFile(shell) || changingBodies) && mentions(isHarvData, HARV_PATH))) {
+  const changesHarv = changesDir
+    ? changingOwn && (climbs || mentions(isHarvData, HARV_PATH))
+    : segments.some((s) => changingPart(s) && harvIn(s));
+  if (changesHarv || ((writesFile(shell) || changingBodies) && (climbs || mentions(isHarvData, HARV_PATH)))) {
     return askFirst(HARV_DATA_REASON, summary);
   }
   if (

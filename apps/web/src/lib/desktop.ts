@@ -130,6 +130,7 @@ if (inApp) {
       moons,
       ...pillNotice(),
       ...(getTalk().by === 'key' && getTalk().stage !== 'off' ? { listening: getTalk().stage as 'recording' | 'hearing' } : {}),
+      off: getSettings().presence === false,
       still: !getSettings().motion,
       now: Date.now(),
     };

@@ -1,6 +1,8 @@
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { IS_WINDOWS } from '../platform.ts';
+import { isSensitivePath } from './sensitive.ts';
+import { splitCommand, unquote, words } from './shell.ts';
 
 /**
  * Secrets reached without naming them: a wildcard (`~/.cl?ude/.cred*`, `id_*`), a variable
@@ -316,6 +318,34 @@ const PIPED_READERS = /^(get-content|gc|cat|type|select-string|sls|copy-item|cp|
 const PS_BLOCK_READS =
   /[{(;|]\s*(get-content|gc|cat|type|select-string|sls)\b|\[(system\.)?io\.file\]::(readall\w*|opentext|openread)|\.opentext\(/i;
 
+/** File types that never hold a login: notes, code, documents, pictures, sound and video. Not json, yml, log, db…: those can. */
+const DOCUMENT =
+  /\.(md|txt|csv|html?|css|[cm]?[jt]sx?|py|rs|java|kt|c|h|cpp|lua|glsl|pdf|docx|xlsx|pptx|odt|srt|jpe?g|png|webp|gif|svg|heic|mp3|flac|wav|mp4|mov|mkv)$/i;
+
+/**
+ * `find <folders> -name notes.md | head -1`: whatever it returns is a document, wherever it looks. Looking for
+ * his own harv_report.md in ~/.harv and showing its end was refused as reading secrets (2026-12-23). Only
+ * these options: anything else (`-o`, `!`, `-exec`, another command) could let another file through.
+ */
+function findsDocumentsOnly(inner: string): boolean {
+  const [find, ...stages] = splitCommand(inner.replace(/\s2>\s*\/dev\/null/g, ' '));
+  if (!stages.every((s) => /^\s*(head|tail|sort|uniq)(\s+-n?\s*\d+|\s+-[ru])*\s*$/.test(s))) return false;
+  const ws = words(find ?? '').map(unquote);
+  if (ws[0] !== 'find') return false;
+  let i = 1;
+  for (; i < ws.length && !/^[-!(,]/.test(ws[i]!); i++) if (isSensitivePath(ws[i]!)) return false;
+  let named = false;
+  for (; i < ws.length; i += 2) {
+    const value = ws[i + 1] ?? '';
+    if (/^-(maxdepth|mindepth|mtime|mmin|size)$/.test(ws[i]!) && /^[-+]?\d+[ckMG]?$/.test(value)) continue;
+    if (ws[i] === '-type' && value === 'f') continue;
+    if (!/^-i?name$/.test(ws[i]!) || !/^[\w .*?-]+$/.test(value)) return false;
+    if (!DOCUMENT.test(value) || nameHitsSecret(value) || isSensitivePath(`/x/${value}`)) return false;
+    named = true;
+  }
+  return named;
+}
+
 /**
  * A substitution that lists secrets handed to a reader (`cat $(ls ~/.ssh/id*)`, ``cat `ls -d ~/.ssh/*` ``):
  * the listing's words name the files the reader then opens (the full review, S2).
@@ -330,14 +360,75 @@ export function substitutionReadsSecret(shell: string, cwd: string): boolean {
     )
   )
     return false;
-  return inners.some((inner) =>
-    inner.split(/\s+/).some((raw) => {
-      const word = expandVars(raw.replace(/^["']|["']$/g, ''));
-      if (!/[\\/]/.test(word) && !word.startsWith('~')) return false;
-      const full = norm(isAbsolute(word) || /^[a-z]:/i.test(word) ? word : join(cwd, word));
-      return GLOB.test(word) ? globHitsSecret(full) : isSecretPath(full) || holdsSecrets(full);
-    }),
+  // From a found file back to its folder (`${f%/*}`, `dirname`) anything next to it can be read.
+  const climbs = /\$\{\w+\W|\b(dirname|realpath|readlink)\b/.test(shell);
+  return inners.some(
+    (inner) =>
+      (climbs || !findsDocumentsOnly(inner)) &&
+      inner.split(/\s+/).some((raw) => {
+        const word = expandVars(raw.replace(/^["']|["']$/g, ''));
+        if (!/[\\/]/.test(word) && !word.startsWith('~')) return false;
+        const full = norm(isAbsolute(word) || /^[a-z]:/i.test(word) ? word : join(cwd, word));
+        return GLOB.test(word) ? globHitsSecret(full) : isSecretPath(full) || holdsSecrets(full);
+      }),
   );
+}
+
+/**
+ * PowerShell with its brackets outside quotes turned into spaces: `(gci ~/.ssh -Filter id_*) | gc` and
+ * `gc (gci ~/.ssh -Filter id_*)` read the keys, but the bracket stuck to the words hid them (2026-12-22).
+ */
+export function withoutBrackets(shell: string): string {
+  let quote = '';
+  let out = '';
+  for (const ch of shell) {
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") quote = ch;
+    out += !quote && (ch === '(' || ch === ')') ? ' ' : ch;
+  }
+  return out;
+}
+
+/** Pipe stages that only list, pick or print names. */
+const LIST_STAGE =
+  /^\s*(ls|dir|gci|get-childitem|select-object|select|sort-object|sort|measure-object|measure|format-table|ft|format-list|fl|format-wide|out-string|out-host|out-null)(\s|$)/i;
+
+/**
+ * A PowerShell command without its statements that only print a listing (`gci config -Filter *.json* | select
+ * -First 5`): its names go to the screen, never to a file reader in another statement, so a filter that could
+ * match a secret's name reads nothing there (a held check of a game's settings, 2026-12-20). Only whole
+ * statements at the top level go; one with a variable set, a block, a sub-expression, a redirect, a stored
+ * output or a line break stays, and so does everything when the quotes or brackets don't close.
+ */
+export function withoutPlainListings(shell: string): string {
+  // An escaped quote, a comment or a here-string could hide where a statement ends: then nothing goes.
+  if (/[`#]|@["']/.test(shell)) return shell;
+  const parts: string[] = [''];
+  let quote = '';
+  let depth = 0;
+  for (const ch of shell) {
+    if (quote) {
+      if (ch === quote) quote = '';
+    } else if (ch === '"' || ch === "'") quote = ch;
+    else if ('({['.includes(ch)) depth++;
+    else if (')}]'.includes(ch)) depth--;
+    else if (ch === ';' && depth === 0) {
+      parts.push('');
+      continue;
+    }
+    if (depth < 0) return shell;
+    parts[parts.length - 1] += ch;
+  }
+  if (quote || depth !== 0) return shell;
+  const plain = (s: string) => {
+    if (/[\r\n]|\$\(/.test(s)) return false;
+    // `(gci … ).Count` prints a number.
+    const bare = s.replace(/"[^"]*"|'[^']*'/g, 'q').replace(/^\s*\(([^()]*)\)\.(count|length)\s*$/i, '$1');
+    if (/[(){}<>=&]|\s-(outvariable|ov|pipelinevariable|pv|outbuffer|ob)\b/i.test(bare)) return false;
+    return bare.split('|').every((stage) => LIST_STAGE.test(stage));
+  };
+  return parts.filter((s) => !plain(s)).join(';');
 }
 
 /** A command part with the folder it runs in (after a `cd`). */

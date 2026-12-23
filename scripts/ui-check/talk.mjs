@@ -5,8 +5,7 @@
 import { attach } from './cdp.mjs';
 
 const app = await attach({ port: Number(process.argv[2] ?? 9444) });
-const mod = (name) =>
-  `(await import(performance.getEntriesByType('resource').map((e) => e.name).filter((n) => n.includes('/src/lib/${name}.ts')).sort((a, b) => (b.includes('?t=') ? 1 : 0) - (a.includes('?t=') ? 1 : 0) || b.localeCompare(a))[0] ?? '/src/lib/${name}.ts'))`;
+const mod = (name) => `(await window.__harvLib('${name}'))`;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const stage = () =>
   app.eval(`(async () => { const t = ${mod('talk')}.getTalk(); return t.stage + '/' + t.by + (t.error ? ' ' + t.error : ''); })()`);

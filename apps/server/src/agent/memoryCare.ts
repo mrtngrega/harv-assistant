@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { query } from '@anthropic-ai/claude-agent-sdk';
-import type { StoredLine } from '@harv/shared';
+import { isIncognito, type StoredLine } from '@harv/shared';
 import { HARV_HOME } from '../paths.ts';
 import { buildOptions, SUBSCRIPTION_KEY_SOURCES } from './options.ts';
 import { forget, listMemories, MEMORY_DIR, remember, toSlug, writeNote, type Memory } from './memory.ts';
@@ -33,6 +33,8 @@ interface CareState {
   /** Per chat: the time of the last line the extract pass read. */
   marks: Record<string, number>;
   lastTidy: number;
+  /** Chats still waiting for their quiet half hour, so one whose computer is switched off first is read at the next start (a real chat, 2026-12-22). */
+  waiting: string[];
   /** Chats extracted (or found nothing in) since the last tidy. */
   chatsSinceTidy: number;
 }
@@ -40,9 +42,9 @@ interface CareState {
 function loadState(path = STATE): CareState {
   try {
     const s = JSON.parse(readFileSync(path, 'utf8')) as Partial<CareState>;
-    return { marks: s.marks ?? {}, lastTidy: s.lastTidy ?? 0, chatsSinceTidy: s.chatsSinceTidy ?? 0 };
+    return { marks: s.marks ?? {}, lastTidy: s.lastTidy ?? 0, chatsSinceTidy: s.chatsSinceTidy ?? 0, waiting: s.waiting ?? [] };
   } catch {
-    return { marks: {}, lastTidy: 0, chatsSinceTidy: 0 };
+    return { marks: {}, lastTidy: 0, chatsSinceTidy: 0, waiting: [] };
   }
 }
 
@@ -307,6 +309,7 @@ export class MemoryCare {
   }
 
   start(): void {
+    for (const id of [...this.state.waiting]) this.turnEnded(id);
     this.tidyTimer = setInterval(() => void this.maybeTidy(), 10 * 60_000);
     this.tidyTimer.unref?.();
   }
@@ -314,6 +317,13 @@ export class MemoryCare {
   stop(): void {
     if (this.tidyTimer) clearInterval(this.tidyTimer);
     for (const t of this.timers.values()) clearTimeout(t);
+  }
+
+  /** Remembers over a restart that this chat still has to be read (never an incognito one), or that it has been. */
+  private wait(tabId: string, on: boolean): void {
+    if (on === this.state.waiting.includes(tabId) || isIncognito(tabId)) return;
+    this.state.waiting = on ? [...this.state.waiting, tabId] : this.state.waiting.filter((id) => id !== tabId);
+    this.save();
   }
 
   /** A reply started in this chat: it isn't quiet. */
@@ -333,6 +343,7 @@ export class MemoryCare {
     }, QUIET_MS);
     t.unref?.();
     this.timers.set(tabId, t);
+    this.wait(tabId, true);
   }
 
   /** The extract pass over one chat's new turns. Returns the notes it changed. */
@@ -345,10 +356,16 @@ export class MemoryCare {
     }
     if ((this.deps.sessionPercent() ?? 0) >= 90) return [];
     const chat = this.deps.chat(tabId);
-    if (!chat) return [];
+    if (!chat) {
+      this.wait(tabId, false);
+      return [];
+    }
     const since = this.state.marks[tabId] ?? 0;
     const t = transcriptText(chat.lines, since);
-    if (t.userMessages < MIN_MESSAGES) return [];
+    if (t.userMessages < MIN_MESSAGES) {
+      this.wait(tabId, false);
+      return [];
+    }
     const dir = this.deps.dir ?? MEMORY_DIR;
     const notes = listMemories(dir);
     const today = new Date(this.now()).toISOString().slice(0, 10);
@@ -357,6 +374,7 @@ export class MemoryCare {
     const answer = await (this.deps.ask ?? ask)('haiku', 'low', EXTRACT_PROMPT(today), prompt);
     if (answer === null) return [];
     this.state.marks[tabId] = t.last;
+    this.state.waiting = this.state.waiting.filter((id) => id !== tabId);
     this.state.chatsSinceTidy++;
     this.save();
     const chatDay = new Date(t.last || this.now()).toISOString().slice(0, 10);

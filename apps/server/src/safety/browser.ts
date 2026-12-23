@@ -61,6 +61,33 @@ export function localTarget(url: string): string | null {
   return fileOfUrl(toBrowserUrl(t, homedir()).replace(/^file:/i, 'file:'));
 }
 
+/** A path or query part that does something by itself when opened (`/delete/5`, `?action=remove`). */
+const ACTS =
+  /^(delete|remove|buy|checkout|cart|basket|pay|payment|order|purchase|subscribe|unsubscribe|confirm|submit|send|logout|kosik|pokladna|objednavka|platba|zmazat|odstranit)$/i;
+
+/**
+ * A link that only opens a page, whatever words its title has: a mod called "Remove pink light…" or an
+ * article with "post effects" in it was held as deleting and posting (a real chat, 2026-12-13). It needs
+ * a real address that doesn't act by itself, and a label that reads as a title: five words or more, or
+ * the address spells it out. A short "Delete" or "Buy now" link stays a button.
+ */
+export function opensPage(el: BrowserElement): boolean {
+  if (!el.href || el.tag !== 'a') return false;
+  let url: URL;
+  try {
+    url = new URL(el.href);
+  } catch {
+    return false;
+  }
+  const parts = [...url.pathname.split('/'), ...[...url.searchParams].flat()].map((p) => p.replace(/\.\w+$/, ''));
+  if (parts.some((p) => ACTS.test(p))) return false;
+  const label = el.text
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+  return label.length >= 5 || (label.length >= 3 && url.pathname.toLowerCase().includes(label.join('-')));
+}
+
 export interface BrowserVerdict {
   tier: Tier;
   reason: string;
@@ -107,6 +134,7 @@ export function classifyBrowser(tool: string, input: Record<string, unknown>): B
       const label = `${el.text} ${el.name}`;
       if (HUMAN_CHECK_CONTROL.test(label))
         return { tier: 'blocked', reason: HUMAN_CHECK_REFUSAL, summary: `click ${describe(el)} on ${site}` };
+      if (opensPage(el)) return { tier: 'green', reason: 'A link that only opens a page.', summary: `click ${describe(el)} on ${site}` };
       if (COMMITS.test(label) || (el.type === 'submit' && COMMITS.test(el.formSubmit))) {
         return {
           tier: 'red',
@@ -165,7 +193,8 @@ export function browserSends(tool: string, input: Record<string, unknown>): bool
   const el = elementOf(input);
   // A file put into a page goes to that site (and on in a mail): sending, by persona rule 19.
   if (name === 'upload') return true;
-  if (name === 'click') return !!el && (SENDS.test(`${el.text} ${el.name}`) || (el.type === 'submit' && SENDS.test(el.formSubmit)));
+  if (name === 'click')
+    return !!el && !opensPage(el) && (SENDS.test(`${el.text} ${el.name}`) || (el.type === 'submit' && SENDS.test(el.formSubmit)));
   if (name === 'type' && input.submit === true) {
     return !!el && !isSearch(el) && (el.tag === 'textarea' || el.role === 'textbox' || SENDS.test(el.formSubmit));
   }

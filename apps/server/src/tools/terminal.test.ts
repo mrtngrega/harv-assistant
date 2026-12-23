@@ -1,8 +1,10 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { claudeTerminalId } from '@harv/shared';
+import xtermHeadless from '@xterm/headless';
 import { afterAll, describe, expect, it } from 'vitest';
-import { cdCommand, onlyPrompts, promptFolder, restoredLines, TerminalManager } from './terminal.ts';
+import { cdCommand, onlyPrompts, promptFolder, restoredLines, TerminalManager, wantsClaude } from './terminal.ts';
 import { IS_WINDOWS } from '../platform.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'harv-terms-'));
@@ -149,5 +151,142 @@ describe('terminal restore', () => {
     expect(readdirSync(dir).some((f) => f.startsWith('terminal-drop'))).toBe(false);
     next.close('terminal-keep');
     next.closeAll();
+  });
+});
+
+/** Draws like Claude Code: the whole screen once, then only what changes. Enter runs /exit; "grow" prints a long session. */
+const FAKE = `
+const at = (r, c, s) => process.stdout.write('\\x1b[' + r + ';' + c + 'H' + s);
+process.stdout.write('\\x1b[?1049h\\x1b[2J\\x1b[?1003h\\x1b[?1006h\\x1b[?2004h');
+at(1, 1, 'run ' + process.argv[2]);
+at(6, 1, '-'.repeat(40));
+at(8, 1, 'Opus 5.6 | context 41%');
+at(7, 1, '\\u276f ');
+let typed = '';
+process.stdin.setRawMode(true);
+process.stdin.on('data', (d) => {
+  for (const ch of String(d)) {
+    if (ch !== '\\r') { typed += ch; process.stdout.write(ch); continue; }
+    if (typed === '/exit') { process.stdout.write('\\x1b[?1003l\\x1b[?1006l\\x1b[?2004l\\x1b[?1049l'); process.exit(0); }
+    if (typed === 'grow') for (let i = 0; i < 9000; i++) at(3, 1, 'Boogieing ' + i + ' of a long session   ');
+    at(7, 3, ' '.repeat(20)); at(7, 3, ''); typed = '';
+  }
+});
+`;
+
+describe("a chat's Claude Code terminal", () => {
+  const start = () => {
+    const file = join(dir, 'fake.cjs');
+    writeFileSync(file, FAKE);
+    let runs = 0;
+    let out = '';
+    let resets = 0;
+    const events = { data: (_: string, d: string, reset?: boolean) => ((out += d), (resets += reset ? 1 : 0)), exit: () => {} };
+    const program = () => ({
+      file: process.execPath,
+      args: [file, String(++runs)],
+      cwd: tmpdir(),
+      env: process.env as Record<string, string>,
+    });
+    const terms = new TerminalManager(events, dir, () => tmpdir(), undefined, program);
+    const id = claudeTerminalId('chat-1');
+    return {
+      terms,
+      id,
+      runs: () => runs,
+      resets: () => resets,
+      out: () => out,
+      seen: (text: string) => (terms.read(id, 40) ?? '').includes(text),
+    };
+  };
+  /** What a dashboard that attaches now has on its screen. */
+  const shown = async (terms: TerminalManager, id: string) => {
+    const screen = new xtermHeadless.Terminal({ cols: 100, rows: 30, allowProposedApi: true });
+    const { data } = (await terms.replay(id))!;
+    await new Promise<void>((done) => screen.write(data, done));
+    const buf = screen.buffer.active;
+    const lines = Array.from(
+      { length: 30 },
+      (_, y) =>
+        buf
+          .getLine(buf.baseY + y)
+          ?.translateToString(true)
+          .trimEnd() ?? '',
+    );
+    return { data, lines, modes: screen.modes, x: buf.cursorX, y: buf.cursorY };
+  };
+
+  it('shows the whole screen again after a long session, not only what changed last', { timeout: 40_000 }, async () => {
+    const t = start();
+    t.terms.attach(t.id);
+    await waitFor(() => t.seen('context 41%'));
+    t.terms.input(t.id, 'grow');
+    await waitFor(() => t.seen('grow'));
+    t.terms.input(t.id, '\r');
+    await waitFor(() => t.seen('Boogieing 8999'));
+    t.terms.input(t.id, 'h');
+    await waitFor(() => t.seen('❯ h'));
+    const now = await shown(t.terms, t.id);
+    expect(now.lines.slice(0, 8)).toEqual([
+      'run 1',
+      '',
+      'Boogieing 8999 of a long session',
+      '',
+      '',
+      '-'.repeat(40),
+      '❯ h',
+      'Opus 5.6 | context 41%',
+    ]);
+    expect([now.x, now.y]).toEqual([3, 6]);
+    expect(now.modes.bracketedPasteMode).toBe(true);
+    if (!IS_WINDOWS) expect(now.data).toContain('\x1b[?1006h');
+    t.terms.closeAll();
+  });
+
+  it('/restart starts it again, /exit leaves it for a shell, and claude goes back in', { timeout: 40_000 }, async () => {
+    const t = start();
+    t.terms.attach(t.id);
+    await waitFor(() => t.seen('context 41%'));
+    t.terms.input(t.id, '/restart');
+    await waitFor(() => t.seen('❯ /restart'));
+    t.terms.input(t.id, '\r');
+    await waitFor(() => t.seen('run 2'));
+    expect(t.resets()).toBe(1);
+    expect(t.terms.running(t.id)).toBe(true);
+
+    t.terms.input(t.id, '/exit');
+    await waitFor(() => t.seen('❯ /exit'));
+    t.terms.input(t.id, '\r');
+    await waitFor(() => t.seen('Type claude to go back in'));
+    await waitFor(() => prompted((t.terms.read(t.id, 5) ?? '') + ' '));
+    // A task pasted now would run as a command.
+    expect(t.terms.running(t.id)).toBe(false);
+    t.terms.input(t.id, 'echo harv-shell\r');
+    await waitFor(() => /^harv-shell/m.test(t.terms.read(t.id, 20) ?? ''));
+    await new Promise((r) => setTimeout(r, 500));
+    t.terms.input(t.id, 'claude');
+    await waitFor(() => /claude$/.test(t.terms.read(t.id, 3) ?? ''));
+    t.terms.input(t.id, '\r');
+    await waitFor(() => t.seen('run 3'));
+    expect(t.terms.running(t.id)).toBe(true);
+    t.terms.closeAll();
+  });
+
+  it('knows which Enter is Harv’s', () => {
+    const menu = ['  ❯ /restart                         Restart Claude Code', '    /research                        Investigate'];
+    expect(wantsClaude('❯ /restart', [], false)).toBe(true);
+    expect(wantsClaude('> /restart ', [], false)).toBe(true);
+    // The command menu's pick, half typed.
+    expect(wantsClaude('❯ /rest', menu, false)).toBe(true);
+    expect(wantsClaude('❯ /res', ['  ❯ /resume       Resume a conversation', '    /restart      Restart'], false)).toBe(false);
+    expect(wantsClaude('❯ what does /restart', [], false)).toBe(false);
+    expect(wantsClaude('❯ /clear', menu.slice(1), false)).toBe(false);
+    // Mid-reply it would cut the work off: Claude Code gets the line itself.
+    expect(wantsClaude('❯ /restart', ['* Boogieing… (10m 37s · ↓ 37.5k tokens)'], false)).toBe(false);
+    expect(wantsClaude('PS C:\\Users\\me> claude', [], true)).toBe(true);
+    expect(wantsClaude('[me@host radio]$ claude --continue', [], true)).toBe(true);
+    expect(wantsClaude('$ claude --version', [], true)).toBe(false);
+    expect(wantsClaude('$ echo claude', [], true)).toBe(false);
+    expect(wantsClaude('❯ claude', [], false)).toBe(false);
   });
 });

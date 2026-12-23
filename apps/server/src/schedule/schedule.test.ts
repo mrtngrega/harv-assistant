@@ -89,6 +89,16 @@ describe('the scheduler', () => {
     expect(runs[0]!.late).toBe(true);
   });
 
+  it('a repeating check runs in its own session unless told otherwise; other tasks in the chat', () => {
+    const { s } = setup(local(2026, 10, 27, 7));
+    expect(s.add('a', 'iCloud check', 'Count files', { every_minutes: 5 })).toMatch(/session of its own/);
+    s.add('a', 'Needs the chat', 'Compare with what we said', { every_minutes: 10 }, false);
+    expect(s.add('a', 'Morning news', 'Tell me the news', { daily_at: '08:00' })).toMatch(/as a turn in this chat/);
+    s.add('a', 'Daily log check', 'Read the log', { daily_at: '09:00' }, true);
+    const own = Object.fromEntries(s.list().map((t) => [t.title, !!t.ownSession]));
+    expect(own).toEqual({ 'iCloud check': true, 'Needs the chat': false, 'Morning news': false, 'Daily log check': true });
+  });
+
   it('cancels, and a deleted chat takes its tasks', () => {
     const { s } = setup(local(2026, 10, 27, 7));
     s.add('a', 'x', 'x', { every_minutes: 30 });

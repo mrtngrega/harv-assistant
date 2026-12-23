@@ -116,8 +116,11 @@
   transform-box: fill-box;
   transform-origin: center;
 }
-.harv-logo-idle .harv-logo-eyes {
-  animation: logo-blink 5s infinite;
+/* One blink at a time, started by HarvLogo's timer: a 5 s infinite animation kept the page drawing
+   every frame at rest (180 frames a second on a fast monitor, a third of a core in the app's GPU
+   process; the speed round, 2026-12-13). */
+.harv-logo-idle.harv-logo-blink .harv-logo-eyes {
+  animation: logo-blink-once 0.3s ease-in-out;
 }
 .harv-logo-work .harv-logo-eyes {
   animation: logo-scan 1.6s ease-in-out infinite;
@@ -132,13 +135,12 @@
 .battery .harv-logo-eyes {
   animation: none;
 }
-@keyframes logo-blink {
+@keyframes logo-blink-once {
   0%,
-  94%,
   100% {
     transform: scaleY(1);
   }
-  97% {
+  50% {
     transform: scaleY(0.1);
   }
 }
@@ -236,6 +238,8 @@ html.see-through body {
 }
 .harv-md ol {
   list-style: decimal;
+  /* Room for the numbers, or they stick out left of the text. */
+  padding-left: 1.9em;
 }
 .harv-md h1,
 .harv-md h2,
@@ -359,4 +363,11 @@ html.phone body {
 .phone-keyboard {
   --chat-br: 1rem;
   --bar-pb: 8px;
+}
+
+/* The terminal's own black behind its rows: the panel around it has the background (TerminalView.tsx). */
+.harv-term .xterm,
+.harv-term .xterm-viewport,
+.harv-term .xterm-scrollable-element {
+  background-color: transparent !important;
 }

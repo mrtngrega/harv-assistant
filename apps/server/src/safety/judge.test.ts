@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { laterIsTheirs, readReply } from './judge.ts';
+import { answersHeld, laterIsTheirs, readReply } from './judge.ts';
 
 // The user's rules for a yes to held actions (2026-11-11): any clear agreement counts, the rest of the
 // message is the next instruction; numbers pick items; a clear no drops them; the unclear rest goes to Haiku.
@@ -98,5 +98,33 @@ describe('a step the user planned for later', () => {
     );
     expect(laterIsTheirs({ later: [{ came: true }] }, said)).toBe(false);
     expect(laterIsTheirs({ later: [{ words: 'ok', came: true }] }, said)).toBe(false);
+  });
+});
+
+// A real chat, 2026-12-18: the yes to "I can drop those too" went to an edit held minutes before.
+describe('a bare yes answers what Harv last asked', () => {
+  const yes = readReply('yes')!;
+  it('is read by Haiku when his last message speaks of something else (the real reply)', () => {
+    const mango =
+      'Both are fixed, and I checked each with a screenshot on a test app.\n\nI also updated the Prism and Heroic copies. I left the "1%", CPU, GPU and RAM labels, since they tell the numbers apart. I can drop those too if you want.';
+    expect(answersHeld(yes, mango)).toBe(false);
+    expect(answersHeld(yes, 'The page is up. Want a dark version as well?')).toBe(false);
+    expect(answersHeld(yes, 'Hotovo. Spravím aj tmavú verziu?')).toBe(false);
+    // Everyday words are no ask for a yes (the review of 2026-12-19).
+    expect(answersHeld(yes, 'I checked it again and the answer holds. I can drop those labels too if you want.')).toBe(false);
+    expect(answersHeld(yes, 'The admin page waits for the server to start. Want a dark version?')).toBe(false);
+  });
+  it('counts at once when he asked for it (the real replies), or named numbers', () => {
+    expect(
+      answersHeld(
+        yes,
+        'The gate is holding the admin step until you say yes here.\n\n**OK to run PresentMon as admin once more?** It only reads frame timings.',
+      ),
+    ).toBe(true);
+    expect(answersHeld(yes, 'Uninstall Steam? It can’t be undone; the games stay on D:. It waits for your yes.')).toBe(true);
+    expect(answersHeld(yes, 'Krok 1 čaká na tvoj súhlas.')).toBe(true);
+    expect(answersHeld(readReply('yes 1 and 3')!, 'Want a dark version as well?')).toBe(true);
+    expect(answersHeld(readReply('no')!, 'Want a dark version as well?')).toBe(true);
+    expect(answersHeld(yes, undefined)).toBe(true);
   });
 });

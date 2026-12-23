@@ -27,6 +27,11 @@
           opacity: 0.5;
         }
       }
+      /* Hidden, it rests: WebView2 isn't told the window is hidden (pill.rs hides it with ShowWindow), so a
+         running animation kept the GPU process at ~13% of a core with the app idle (2026-12-13). */
+      .rest .glow {
+        animation: none;
+      }
       @media (prefers-reduced-motion: reduce) {
         .glow {
           animation: none;

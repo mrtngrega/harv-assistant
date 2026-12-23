@@ -1,5 +1,5 @@
 import { browserRefs, type BrowserElement } from '../tools/browserRefs.ts';
-import { SECRET_FIELD, SEARCH_FIELD } from './browser.ts';
+import { opensPage, SECRET_FIELD, SEARCH_FIELD } from './browser.ts';
 import { type DesktopRisk, kindOf } from './desktop.ts';
 
 // Harv's browser holds the same risky kinds as desktop control (the full review, S16): buying,
@@ -54,7 +54,7 @@ export function browserRisk(tool: string, input: Record<string, unknown>, lastTy
   const el = Number.isFinite(ref) ? browserRefs.elements.get(ref) : undefined;
   switch (name) {
     case 'click': {
-      if (!el) return null;
+      if (!el || opensPage(el)) return null;
       const kind = kindOf(`${el.text} ${el.name}`) ?? (el.type === 'submit' ? formKind(el) : null);
       if (kind === 'buy' || kind === 'delete') return { kind, why: `Clicks “${label(el)}” on ${site()}.` };
       if (kind === 'commit' && takesMoney()) return { kind: 'buy', why: `Clicks “${label(el)}” on a payment page (${site()}).` };

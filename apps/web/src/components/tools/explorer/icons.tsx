@@ -22,6 +22,8 @@ const PATHS = {
   folder: 'M3 6h6l2 2h10v11H3z',
   globe: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.8 5.6 3.8 9s-1.3 6.4-3.8 9c-2.5-2.6-3.8-5.6-3.8-9S9.5 5.6 12 3z',
   chevron: 'M6 9l6 6 6-6',
+  // A spark: the Claude Code view.
+  spark: 'M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9',
   project: 'M4 4h16v16H4zM4 9h16',
   close: 'M6 6l12 12M18 6L6 18',
   // A hat over glasses, like a browser's incognito.
@@ -37,7 +39,17 @@ const PATHS = {
 export type IconName = keyof typeof PATHS;
 
 // Even sizes only: in even-sized buttons an odd icon sits on half a pixel (the 2026-11-10 centring check).
-export function Icon({ name, size = 16, className = '' }: { name: IconName; size?: number; className?: string }) {
+export function Icon({
+  name,
+  size = 16,
+  strokeWidth = name === 'more' ? 3.2 : 1.7,
+  className = '',
+}: {
+  name: IconName;
+  size?: number;
+  strokeWidth?: number;
+  className?: string;
+}) {
   return (
     <svg
       width={size}
@@ -46,7 +58,7 @@ export function Icon({ name, size = 16, className = '' }: { name: IconName; size
       aria-hidden="true"
       fill="none"
       stroke="currentColor"
-      strokeWidth={name === 'more' ? 3.2 : 1.7}
+      strokeWidth={strokeWidth}
       strokeLinecap="round"
       strokeLinejoin="round"
       className={`flex-none ${className}`}

@@ -5,7 +5,6 @@ import { onServerMessage, sendMessage } from './socket.ts';
 /** Harv's scheduled tasks on this device (docs/PLAN.md §6s C4). */
 const store = createStore<ScheduledTask[]>([]);
 export const useSchedules = store.use;
-export const getSchedules = store.get;
 
 onServerMessage((msg) => {
   if (msg.type === 'hello') store.set(msg.schedules ?? []);

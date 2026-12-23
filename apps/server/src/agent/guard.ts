@@ -27,6 +27,8 @@ export function describeTool(name: string, input: Record<string, unknown>, chatT
     case 'PowerShell':
     case 'mcp__harv__terminal_run':
       return pick('command').split(/\r?\n/)[0]!.slice(0, 160);
+    case 'mcp__harv__claude_code':
+      return pick('task').split(/\r?\n/)[0]!.slice(0, 160);
     case 'mcp__harv__browser_open':
       return pick('url').slice(0, 160);
     case 'mcp__harv__browser_type':

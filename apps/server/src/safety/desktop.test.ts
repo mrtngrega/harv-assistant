@@ -7,6 +7,7 @@ import {
   DESKTOP_TOOLS,
   desktopRisk,
   elementAt,
+  launchesProgram,
   monitorLabel,
   namesAMonitor,
   parseSnapshot,
@@ -155,6 +156,37 @@ describe('monitors', () => {
       expect(namesAMonitor(said)).toBe(true);
     for (const said of ['left click the button', 'what is on my screen?', 'open Discord', 'take a screenshot'])
       expect(namesAMonitor(said)).toBe(false);
+  });
+});
+
+// A real chat: Photos started from PowerShell stayed on the main monitor.
+describe('a shell command that starts a program', () => {
+  it('is seen, however it starts it', () => {
+    for (const command of [
+      'Start-Process "ms-photos:"',
+      'Start-Process explorer.exe "shell:AppsFolder\\Microsoft.Windows.Photos_8wekyb3d8bbwe!App"',
+      'saps notepad',
+      'cmd /c start "" "C:\\Games\\game.exe"',
+      'explorer.exe D:\\Photos',
+      'ii .\\report.pdf',
+      'Invoke-Item C:\\x.png',
+      'start ms-settings:display',
+      '& "C:\\Program Files\\App\\app.exe" --open',
+      'xdg-open ~/Pictures',
+    ])
+      expect(launchesProgram(command), command).toBe(true);
+  });
+
+  it("isn't seen in commands that start nothing with a window", () => {
+    for (const command of [
+      'Get-ChildItem D:\\Photos | Measure-Object',
+      'npm start',
+      'git log --oneline',
+      'Get-Process Photos | Stop-Process -Force',
+      'echo "restart the service"',
+      'python -I tag.py',
+    ])
+      expect(launchesProgram(command), command).toBe(false);
   });
 });
 

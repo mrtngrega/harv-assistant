@@ -10,7 +10,8 @@ const REFUSED = /\bThe server returned HTTP (403|429|503)\b/i;
 export const HUMAN_CHECK =
   /just a moment\.\.\.|attention required!? \| cloudflare|verify(ing)? (that )?you are (a )?human|are you a robot|i'?m not a robot|checking (if the site connection is secure|your browser)|enable javascript and cookies to continue|press (&|and) hold( the button)? to confirm|(complete|solve) the (captcha|challenge)|captcha (challenge|verification)|ddos protection by|request unsuccessful\. incapsula|access denied[^.\n]{0,60}(cloudflare|akamai|reference #)/i;
 
-const text = (value: unknown): string => {
+/** A tool's result as text (a string as it is, anything else as JSON). */
+export const text = (value: unknown): string => {
   if (typeof value === 'string') return value;
   try {
     return JSON.stringify(value) ?? '';

@@ -26,6 +26,12 @@ describe('Harv’s face on the desktop (pass C, C2)', () => {
     expect(pillState(input({ front: true, tabs: [tab('a', { busy: true })] }))).toBeNull();
   });
 
+  it('shows nothing when switched off, except that the microphone is open', () => {
+    const busy = { off: true, tabs: [tab('a', { busy: true })] };
+    expect(pillState(input(busy))).toBeNull();
+    expect(pillState(input({ ...busy, listening: 'recording' }))?.mode).toBe('notice');
+  });
+
   it('says it listens while the hold key records, over everything else, and only away from the window', () => {
     const held = tab('h', { lines: [line('you', 'go', 1), line('notice', `${HELD_PREFIX} #1 x.`, now - 1_000)] });
     expect(pillState(input({ tabs: [held], listening: 'recording' }))).toMatchObject({ mode: 'notice', text: 'listening… let go to send' });

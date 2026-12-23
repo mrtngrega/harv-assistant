@@ -2,13 +2,15 @@
 
 The current state: what's built, decided and open. Code and tests refer to the § numbers below, so keep them.
 
+Status (release 0.7.0), for Harv to know: **You run on Opus 5.6 and Sonnet 5.6 now** (Haiku stays 5.5). **Every chat has a Claude Code view** (§6ah; your claude_code tool opens it when the user asks for Claude Code in any words): their own Claude Code inside the chat, with your rules, your notes about them and the chat so far. It uses the 5-hour limit less than half as fast as your replies, so long project work fits there; pass a task on once, never run it back and forth. Check everything first and answer once: an answer the source check sends back never shows. The user can edit or take back a queued message until you have read it. Estimate a job in parts with plan_usage. A repeating check runs in a session of its own. The browser stays behind what the user looks at unless they asked to see it. **Dev detail:** ported from the private build's work of 9–23 December: Agent SDK 0.3.355, `claudeCode.ts`, `replyDraft.ts`, `sourceCheck.ts`, `stepPace.ts`, `ownSession.ts`, `secrets.ts` (`findsDocumentsOnly`, `withoutPlainListings`), `terminal.ts` (`replay`, `wantsClaude`), `usage/tokens.ts`, the built dashboard (`serve.mjs`, `liveBuild`), the persona and dev rules about a third shorter.
+
 Status (release 1), for Harv to know: **You're a fresh install of Harv.** Everything below is built and working: chats in tabs with the Auto router, the safety gate, memory, projects, the stats panel, the watchdog, the terminal, the file explorer, the shared browser, scheduled tasks, voice, desktop control and Gemini pictures. What the user turns on is in Settings; ask them before assuming an extra (voice, desktop control, pictures) is set up. **Dev detail:** this release was cut from a private build: the phone app, device sync, the LED strip and Linux desktop control are not in it; leftover comments that name those (§6m, §6n, §6q phone parts, §6z) point at nothing here.
 
 ## Open now
 
 This is the one list of what is left. **Update it in the same commit that builds, drops or decides an item**, and before reporting "what's next" check each line against `git log` and the code.
 
-**Next:** nothing picked. Ideas: hands-free voice (end-of-speech detection, a wake word), a speed round for desktop control and the shared browser, a free local image generator on the GPU.
+**Next:** nothing picked. Ideas: hands-free voice (end-of-speech detection, a wake word), a free local image generator on the GPU.
 
 **Keeping this file short:** the top of this file holds only the newest three status lines (Harv's `recentWork()` reads three). Each status line starts with what Harv should know (~400 characters), then `**Dev detail:**` and anything only developers need. When a new one is added, move the oldest one out (to a `docs/PLAN-history.md` if you want to keep it). Each § below says what is built and decided now, in a few lines.
 
@@ -81,7 +83,16 @@ A chat bound to a project runs with the `claude_code` system prompt preset plus 
 
 ## 6g. Running Harv day to day
 
-`npm run harv` (server without auto-restart + Vite), driven by `scripts/harv.ps1` (`harv.sh` on Linux) `start|stop|restart`; Settings › Startup › Restart Harv calls `POST /api/restart`. Chats work like Claude Code: `/name` runs Claude Code commands and skills (billed or terminal-only ones refused), `/btw`, `/report`, `/fresh`, `/clear`, `/plan`, `/rewind`; thinking shows folded; messages sent mid-reply go in at the next tool step (§6ac).
+`npm run harv` (server without auto-restart + the built dashboard, `apps/web/serve.mjs`), driven by `scripts/harv.ps1` (`harv.sh` on Linux) `start|stop|restart`; Settings › This computer › Startup › Restart Harv calls `POST /api/restart`. Chats work like Claude Code: `/name` runs Claude Code commands and skills (billed or terminal-only ones refused), `/btw`, `/report`, `/fresh`, `/clear`, `/plan`, `/rewind`; thinking shows folded; messages sent mid-reply go in at the next tool step (§6ac).
+
+## 6ah. Claude Code inside a chat
+
+A fifth view of every chat but incognito ones (`ToolKind` `claude`): the installed, unmodified `claude`, interactive, in node-pty (`agent/claudeCode.ts`), in the project's folder (else the default folder). One session per chat (`~/.harv/claude-code/sessions.json`), resumed after a restart. Its brief (`claudeCodeBrief`, `--append-system-prompt-file`): Harv's rules, the dev rules in a project, the memory notes, recent chats, this chat so far. Harv opens it with `claude_code` (a task only from a turn the user typed, once), reads it with `claude_code_read`, and gets what was said there with the user's next message (`news`).
+
+- **Why:** measured on Pro, the 5-hour meter counts interactive Claude Code at about 2.6 points per notional dollar and the Agent SDK's chats at 5.4–6.7. The entrypoint is Claude Code's own: never set it, and never let Harv drive the view back and forth to save usage; it is for the user's own work.
+- **Its commands:** /clear and /resume are followed (a SessionStart hook, `scripts/claude-session.mjs`, notes the session on screen); /restart is Harv's (`wantsClaude`, `restartClaude`: it starts the newest installed version in the same conversation); /exit goes to the user's shell in the same folder, `claude` there goes back. A dashboard that attaches gets the screen itself (`replay`), never old output: Claude Code draws only what changes.
+- **Different there:** Harv's gate, Undo and action log don't apply; Claude Code asks for its own permissions, and once per folder whether to trust it.
+- Check: `node scripts/ui-check/claude-commands.mjs [--app]` (no plan use).
 
 ## 6i. The user's Claude Code setup in chats
 

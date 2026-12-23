@@ -2,12 +2,19 @@ import type { ActionEntry } from '@harv/shared';
 import type { Line } from './chatStore.ts';
 
 /**
- * How a chat's lines show (Fable pass B: B3, B4, B5): one `harv ›` header per reply, a finished
+ * How a chat's lines show (Fable pass B: B3, B4, B5): one header (Harv's mark, name and tag) per reply, a finished
  * turn's thoughts and tool steps folded into one "▸ 7 steps" row, tool steps in plain words.
  */
 
 export type Shown =
-  | { kind: 'line'; line: Line; /** Show `harv ›`, the time and the tag (a reply's first block, or a new tag). */ head: boolean }
+  | {
+      kind: 'line';
+      line: Line;
+      /** Show his mark, name, the time and the tag (a reply's first block, or a new tag). */
+      head: boolean;
+      /** Harv's words said while working: small and grey, apart from the answer. */
+      look?: 'mid';
+    }
   | { kind: 'steps'; id: string; lines: Line[]; seconds: number };
 
 /** "2s" → 2 (a thinking line's tag). */
@@ -24,6 +31,26 @@ const HIDDEN_TOOLS = new Set(['ToolSearch']);
 
 /** Thoughts this short get no row (the status line showed them live). */
 const SHORT_THOUGHT_S = 3;
+
+/** Longer than this it's an answer, also when Harv worked on after it (a source check adding to it). */
+const MID_MAX = 400;
+
+/**
+ * Said on the way: a short message with a step after it, and (once the turn is over) more words later. The
+ * user's report, 2026-12-19: the final answer blended with what Harv said while working.
+ */
+function saidMid(lines: Line[], i: number, running: boolean): boolean {
+  if (lines[i]!.text.length > MID_MAX) return false;
+  let step = false;
+  for (const l of lines.slice(i + 1)) {
+    if (l.kind === 'you') break;
+    if (l.kind === 'tool') {
+      if (running) return true;
+      step = true;
+    } else if (l.kind === 'harv' && l.text.trim()) return step;
+  }
+  return false;
+}
 
 export function groupLines(lines: Line[], busy: boolean, actionOf: (ref?: string) => ActionEntry | undefined): Shown[] {
   const out: Shown[] = [];
@@ -65,6 +92,11 @@ export function groupLines(lines: Line[], busy: boolean, actionOf: (ref?: string
       fold.last = line.at;
       return;
     }
+    if (line.kind === 'harv' && saidMid(lines, i, running)) {
+      if (fold) fold.last = line.at;
+      out.push({ kind: 'line', line, head: false, look: 'mid' });
+      return;
+    }
     if (line.kind === 'harv') {
       const head = !headDone || (!!line.tag && line.tag !== lastTag);
       headDone = true;
@@ -96,6 +128,8 @@ const PLAIN: Record<string, string> = {
   NotebookEdit: 'edited',
   terminal_run: 'typed in the terminal',
   terminal_read: 'read the terminal',
+  claude_code: 'opened Claude Code',
+  claude_code_read: 'read Claude Code',
   browser_open: 'opened',
   remember: 'remembered',
   forget: 'forgot',

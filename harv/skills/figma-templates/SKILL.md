@@ -9,7 +9,7 @@ The user wants Figma only for its Community templates, and doesn't want to brows
 
 ## 1. Search in your shared browser (free)
 
-The Figma connector is nearly useless for browsing: his free account gets about **20 Figma tool calls a month**, and it can only read files in his own drafts. So search with your browser tools, which cost nothing:
+Search with your browser tools, which cost nothing:
 
 - Open `https://www.figma.com/community/search?resource_type=files&sort_by=relevancy&query=<words>` (English words work best: "fitness app ui kit", "saas dashboard", "portfolio website").
 - Look at the results (snapshot); open the 3–5 that fit best and check the preview, how complete it is (screens, components, auto layout), the likes/duplicates count and the licence on the file page.
@@ -23,14 +23,9 @@ One short list: name, one line on why it fits, the link. Picking a look is his t
 
 On the file's page, "Open in Figma" duplicates it into his drafts. This needs his Figma login in your browser; if it isn't there, say so in one line and continue with what the page shows.
 
-## 4. Read it with the connector, sparingly
+## 4. Read it
 
-Each call counts against the ~20 a month. For the duplicated file (its key is in the URL `figma.com/design/<fileKey>/…`):
-
-1. `get_metadata` once for the page and frame names.
-2. `get_screenshot` or `get_design_context` only on the frames you will really use (one or two).
-
-Never loop over every frame. If a call says the monthly limit is reached, say so and work from the browser previews.
+Work from the file's page and its previews in the browser: screenshots of the frames you will really use.
 
 ## 5. Build from it
 

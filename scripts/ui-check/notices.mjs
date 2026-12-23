@@ -7,8 +7,7 @@ import { attach } from './cdp.mjs';
 const app = await attach({ port: Number(process.argv[2] ?? 9444) });
 const chatTitle = process.argv[3];
 // The module copy the page itself runs (Vite serves an edited one with ?t=).
-const mod = (name) =>
-  `(await import(performance.getEntriesByType('resource').map((e) => e.name).filter((n) => n.includes('/src/lib/${name}.ts')).sort((a, b) => (b.includes('?t=') ? 1 : 0) - (a.includes('?t=') ? 1 : 0) || b.localeCompare(a))[0] ?? '/src/lib/${name}.ts'))`;
+const mod = (name) => `(await window.__harvLib('${name}'))`;
 const say = (n) => app.eval(`(async () => { ${mod('noticeFeed')}.notice(${JSON.stringify(n)}); })()`);
 const bubble = () =>
   app.eval(`(() => {

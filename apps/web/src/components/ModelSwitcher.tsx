@@ -1,5 +1,5 @@
 import { EFFORT_LEVELS, type EffortLevel } from '@harv/shared';
-import { chat, useChat } from '../lib/chatStore.ts';
+import { chat, useChatSelect } from '../lib/chatStore.ts';
 import { useCatalog } from '../lib/useHarvSocket.ts';
 import { Rollout } from './Rollout.tsx';
 
@@ -32,16 +32,12 @@ export function nearestEffort(effort: EffortLevel, has: readonly EffortLevel[]):
 
 export function ModelSwitcher() {
   const catalog = useCatalog();
-  const { model, effort } = useChat();
+  const [model, effort] = useChatSelect((s) => [s.model, s.effort] as const);
   const current = catalog?.models.find((m) => m.id === model);
   const efforts = current?.efforts.length ? current.efforts : EFFORT_LEVELS;
 
   const models = (
-    <div
-      role="group"
-      aria-label="Model"
-      className={`flex max-w-full flex-wrap gap-1 rounded-xl p-[3px] ${ROLLED}`}
-    >
+    <div role="group" aria-label="Model" className={`flex max-w-full flex-wrap gap-1 rounded-xl p-[3px] ${ROLLED}`}>
       <Segment on={model === 'auto'} label="AUTO" title="Harv picks the model and effort" onClick={() => chat.setModel('auto')} />
       {catalog ? (
         catalog.models.map((m) => (

@@ -15,6 +15,8 @@ export interface BrowserElement {
   disabled?: boolean;
   /** open / closed / selected / checked / locked, from the element and its aria attributes. */
   state?: string;
+  /** Where a real link goes (an http address, not "#" or a script), for the safety gate. */
+  href?: string;
   /** The label of the form's submit button, when the element is in a form. */
   formSubmit: string;
 }

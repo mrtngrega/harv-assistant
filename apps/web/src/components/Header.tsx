@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type MouseEvent } from 'react';
 import { ModelSwitcher } from './ModelSwitcher.tsx';
 import { Icon } from './tools/explorer/icons.tsx';
-import { chat, SETTINGS_TAB, useChat } from '../lib/chatStore.ts';
+import { chat, SETTINGS_TAB, useChatSelect } from '../lib/chatStore.ts';
 import { desktop, inApp } from '../lib/desktop.ts';
 import { useConnection } from '../lib/useHarvSocket.ts';
 import { HarvLogo, logoMode } from './HarvLogo.tsx';
@@ -76,7 +76,7 @@ function useClock(): string {
 /** Harv's status lives above the command line now (StatusLine), like Claude Code's. */
 export function Header() {
   const clock = useClock();
-  const { activeId } = useChat();
+  const activeId = useChatSelect((s) => s.activeId);
   const { status } = useConnection();
   /** Recent is open, under the logo's box. */
   const [recent, setRecent] = useState<DOMRect | null>(null);

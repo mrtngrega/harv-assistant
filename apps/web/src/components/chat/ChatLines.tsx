@@ -126,68 +126,108 @@ export function ModelTag({ tag, reason }: { tag: string; reason?: string }) {
   );
 }
 
+/**
+ * Harv's side of the chat (the user's pick, 2026-12-23: no box, no line, no green): his mark, then
+ * larger white text. The user's messages are bubbles on the right.
+ */
+const HARV = 'grid grid-cols-[26px_minmax(0,1fr)] gap-x-2.5 text-[1.08em] text-white';
+
 export function ChatLineView({
   line,
   onHarder,
   head = true,
   waits = false,
+  look,
 }: {
   line: Line;
   onHarder?: () => void;
   head?: boolean;
   waits?: boolean;
+  look?: 'mid';
 }) {
   const { showTimes, showTags } = useSettings();
   switch (line.kind) {
     case 'you':
       return (
-        <div className="group animate-fade-in rounded-md border-l-2 border-accent bg-accent/10 px-2.5 py-1.5 whitespace-pre-wrap text-white">
-          <div className="float-right ml-2">{!LOCAL_COMMAND.test(line.text) && <RewindButton line={line} />}</div>
-          <Time at={line.at} />
-          <span className="text-accent">you ›</span> {line.text}
-          {line.files && (
-            <div className="mt-1 flex flex-wrap gap-1.5">
-              {/* Files and folders on the PC are stored by their full path, uploads by their name. */}
-              {line.files.map((name, i) =>
-                /^[a-z]:[\\/]|^\//i.test(name) ? <FileChip key={i} name={lastPart(name)} path={name} /> : <FileChip key={i} name={name} />,
-              )}
-            </div>
-          )}
+        <div className="group flex animate-fade-in items-center justify-end gap-2">
+          {!LOCAL_COMMAND.test(line.text) && <RewindButton line={line} />}
+          <div className="max-w-[80%] min-w-0 rounded-2xl rounded-br-sm bg-accent/20 px-3.5 py-2 whitespace-pre-wrap text-white">
+            <span className="sr-only">you: </span>
+            <Time at={line.at} />
+            {line.text}
+            {line.files && (
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {/* Files and folders on the PC are stored by their full path, uploads by their name. */}
+                {line.files.map((name, i) =>
+                  /^[a-z]:[\\/]|^\//i.test(name) ? (
+                    <FileChip key={i} name={lastPart(name)} path={name} />
+                  ) : (
+                    <FileChip key={i} name={name} />
+                  ),
+                )}
+              </div>
+            )}
+          </div>
         </div>
       );
     case 'harv':
+      if (look === 'mid')
+        return line.text ? (
+          <div className="flex gap-2 text-[12px] text-muted">
+            <span aria-hidden="true" className={`${GLYPH} flex-none text-faint`}>
+              ·
+            </span>
+            <div className="harv-md harv-mid min-w-0">
+              <RichText text={line.text} streaming={line.streaming} />
+            </div>
+          </div>
+        ) : null;
       // One header per reply (pass B, B3): later blocks of the same reply are plain text.
       if (!head)
         return line.text ? (
-          <div className="harv-md animate-fade-in">
-            <RichText text={line.text} streaming={line.streaming} />
-            {!line.streaming && <FileCards text={line.text} />}
+          <div className={`animate-fade-in ${HARV}`}>
+            <div className="harv-md col-start-2">
+              <RichText text={line.text} streaming={line.streaming} />
+              {!line.streaming && <FileCards text={line.text} />}
+            </div>
           </div>
         ) : null;
       return (
-        <div className="group animate-fade-in">
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <Time at={line.at} />
-            <span className={`text-ok ${showTimes ? '-ml-2' : ''}`}>harv ›</span>
-            {line.tag && showTags && <ModelTag tag={line.tag} reason={line.reason} />}
-            {line.streaming && line.text === '' && <Thinking />}
-            {onHarder && (
-              <button
-                type="button"
-                onClick={onHarder}
-                title="Run that again one step up (a stronger model or more effort)"
-                className={`cursor-pointer rounded px-1.5 text-[11px] text-muted opacity-0 group-hover:opacity-100 hover:bg-white/10 hover:text-accent focus:opacity-100`}
-              >
-                ↑ try harder
-              </button>
-            )}
-          </div>
-          {line.text && (
-            <div className="harv-md mt-1">
-              <RichText text={line.text} streaming={line.streaming} />
+        <div className={`group animate-fade-in pt-1 ${HARV}`}>
+          <span
+            aria-hidden="true"
+            className="grid size-[26px] place-items-center rounded-full border-[1.5px] border-accent text-xs font-semibold text-accent"
+          >
+            H
+          </span>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <span className="font-semibold">harv</span>
+              {showTimes && (
+                <span className="-mr-2">
+                  <Time at={line.at} />
+                </span>
+              )}
+              {line.tag && showTags && <ModelTag tag={line.tag} reason={line.reason} />}
+              {line.streaming && line.text === '' && <Thinking />}
+              {onHarder && (
+                <button
+                  type="button"
+                  onClick={onHarder}
+                  title="Run that again one step up (a stronger model or more effort)"
+                  className={`cursor-pointer rounded px-1.5 text-[11px] text-muted opacity-0 group-hover:opacity-100 hover:bg-white/10 hover:text-accent focus:opacity-100`}
+                >
+                  ↑ try harder
+                </button>
+              )}
             </div>
-          )}
-          {line.text && !line.streaming && <FileCards text={line.text} />}
+            {line.text && (
+              <div className="harv-md mt-1">
+                <RichText text={line.text} streaming={line.streaming} />
+              </div>
+            )}
+            {line.text && !line.streaming && <FileCards text={line.text} />}
+          </div>
         </div>
       );
     case 'tool':
@@ -233,7 +273,7 @@ export function ChatLineView({
  */
 export const ChatLine = memo(
   ChatLineView,
-  (a, b) => a.line === b.line && !a.onHarder === !b.onHarder && a.head === b.head && a.waits === b.waits,
+  (a, b) => a.line === b.line && !a.onHarder === !b.onHarder && a.head === b.head && a.waits === b.waits && a.look === b.look,
 );
 
 /** The mark after a line's time (✻ thinking, ▸ a tool): one fixed slot, so both columns line up (✻ comes from another font). */

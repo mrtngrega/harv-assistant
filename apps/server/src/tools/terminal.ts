@@ -1,31 +1,36 @@
-import { isIncognito } from '@harv/shared';
+import { claudeChatOf, isIncognito } from '@harv/shared';
 import { existsSync, mkdirSync, readdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { spawn, type IPty } from '@lydell/node-pty';
+import xtermSerialize from '@xterm/addon-serialize';
 import xtermHeadless from '@xterm/headless';
 import { IS_WINDOWS } from '../platform.ts';
 
 /** PowerShell on Windows; the user's own shell (bash on Fedora) elsewhere. */
 const DEFAULT_SHELL = IS_WINDOWS ? 'powershell.exe' : process.env.SHELL || '/bin/bash';
 
-// A CommonJS package: its Terminal comes off the default export.
+// CommonJS packages: their classes come off the default export.
 const { Terminal: Screen } = xtermHeadless;
 type Screen = InstanceType<typeof Screen>;
+const { SerializeAddon } = xtermSerialize;
 
-/** Output kept per terminal, so a reloaded dashboard can show what was there. */
-const SCROLLBACK_CHARS = 200_000;
-/** Lines of text saved per terminal for after a restart. */
+/** Lines of text kept per terminal, for a dashboard that attaches and for after a restart. */
 const SAVED_LINES = 2000;
 /** How often changed terminals are saved, so even a power cut loses little. */
 const SAVE_EVERY_MS = 10_000;
 
 interface Terminal {
   pty: IPty;
-  /** Everything the shell printed, sent to a dashboard that attaches. */
-  buffer: string;
-  /** The same output rendered as a screen, for saving plain text and the folder. */
+  /** What it printed, rendered as a screen: shown to a dashboard that attaches, read by Harv, saved as text. */
   screen: Screen;
+  serial: InstanceType<typeof SerializeAddon>;
+  /** Output the screen hasn't drawn yet. */
+  pending: number;
+  /** Cursor and mouse modes the serializer leaves out, as the program last set them. */
+  modes: Map<number, boolean>;
+  /** Claude Code's terminal after /exit: the user's plain shell, in the same folder. */
+  shell: boolean;
   /** Lines restored from before a restart (with their divider), shown above the shell and kept in the next save. */
   restored: string[];
   /** When the restored lines were saved; kept if the new shell gets nothing worth saving. */
@@ -38,7 +43,7 @@ interface Terminal {
 export interface TerminalReplay {
   /** Plain lines from before a restart (ending with a divider), shown in grey above the shell. */
   restored: string[];
-  /** Everything the new shell printed. */
+  /** The screen as it is now, with its scrollback. */
   data: string;
 }
 
@@ -66,7 +71,8 @@ interface Saved {
 }
 
 export interface TerminalEvents {
-  data: (id: string, data: string) => void;
+  /** `reset`: a new program starts here, on an empty screen. */
+  data: (id: string, data: string, reset?: boolean) => void;
   exit: (id: string, code: number) => void;
 }
 
@@ -91,6 +97,25 @@ export function onlyPrompts(lines: string[]): boolean {
   // PowerShell's "PS C:\…> ", or a bash/zsh prompt ending in $, # or % ("[me@host ~]$ ").
   return lines.every((l) => !l.trim() || /^PS [A-Za-z]:\\[^>]*>\s*$/.test(l) || (!IS_WINDOWS && /^\S.*[$#%]\s*$/.test(l)));
 }
+
+/** Modes the serializer leaves out: the cursor's visibility and how the mouse is reported. */
+const KEPT_MODES = new Set([25, 1005, 1006, 1015, 1016]);
+
+/**
+ * What Enter would run on a Claude Code terminal's screen, when that is Harv's to do. `/restart` (Claude Code
+ * itself refuses: "restrictions a restart can't carry over", and has none on Windows) starts the newest installed
+ * version in the same conversation; the user wants it for the updates (2026-12-23). In the shell after /exit,
+ * `claude` goes back in. `above`: the screen's other lines, where the command menu marks what Enter picks.
+ */
+export function wantsClaude(typed: string, above: string[], shell: boolean): boolean {
+  if (shell) return /(^|[>$#%❯] ?)claude(\.exe)?( (-c|--continue|-r|--resume))?\s*$/.test(typed);
+  const command = /^[❯>]\s*(\/[\w-]+)\s*$/.exec(typed)?.[1];
+  if (!command || WORKING.test(above.join('\n'))) return false;
+  const picked = above.map((l) => /^\s+❯ (\/[\w-]+)/.exec(l)?.[1]).find(Boolean) ?? command;
+  return picked === '/restart' || command === '/restart';
+}
+/** Claude Code's line while it works: "* Boogieing… (10m 37s · ↓ 37.5k tokens)". */
+const WORKING = /^\S \S+… \(\d/m;
 
 /** A shell command that moves to `folder`, in the shell's own syntax. */
 export function cdCommand(shell: string, folder: string): string {
@@ -117,6 +142,8 @@ export class TerminalManager {
     /** Where a new terminal opens when nothing else says (its chat's project, or the user's default folder). */
     private defaultCwd: (id: string) => string | undefined = () => undefined,
     private shell = DEFAULT_SHELL,
+    /** What runs in a terminal that is no shell (a chat's Claude Code view); it keeps its own history, so none is saved here. */
+    private program?: (chatId: string) => { file: string; args: string[]; cwd: string; env: Record<string, string> },
   ) {
     mkdirSync(dir, { recursive: true });
     this.timer = setInterval(() => this.saveAll(), SAVE_EVERY_MS);
@@ -131,18 +158,20 @@ export class TerminalManager {
     return { log: join(this.dir, `${id}.log`), meta: join(this.dir, `${id}.json`) };
   }
 
-  /** Starts the terminal if it isn't running (in `cwd`, else where it was last time) and returns everything to show. */
-  attach(id: string, cwd?: string, cols = 100, rows = 30): TerminalReplay | undefined {
+  /** Starts the terminal if it isn't running (in `cwd`, else where it was last time). `replay` gives what to show. */
+  attach(id: string, cwd?: string, cols?: number, rows?: number): Pick<TerminalReplay, 'restored'> | undefined {
     if (!TerminalManager.validId(id)) return undefined;
     const running = this.terms.get(id);
-    if (running && running.exited && cwd) {
+    const claude = claudeChatOf(id);
+    if (running && running.exited && (cwd || claude)) {
       // "Open in Terminal" on a shell that has exited: start a fresh one there.
       this.terms.delete(id);
       this.kill(running);
     } else if (running) {
       // "Open in Terminal" on a running shell: move it to that folder.
-      if (cwd && existsSync(cwd)) running.pty.write(`${cdCommand(this.shell, cwd)}\r`);
-      return { restored: running.restored, data: running.buffer };
+      if (cwd && !claude && existsSync(cwd)) running.pty.write(`${cdCommand(this.shell, cwd)}\r`);
+      if (cols && rows) this.resize(id, cols, rows);
+      return { restored: running.restored };
     }
 
     const { log, meta } = this.files(id);
@@ -163,28 +192,116 @@ export class TerminalManager {
       // A damaged save just means a fresh terminal.
     }
 
-    const pty = spawn(this.shell, /powershell|pwsh/i.test(this.shell) ? ['-NoLogo'] : [], {
-      name: 'xterm-256color',
-      cols,
-      rows,
-      cwd: start ?? this.defaultCwd(id) ?? homedir(),
-      // Harv's environment already has the API credentials stripped (env.ts).
-      env: process.env as Record<string, string>,
-    });
-    const screen = new Screen({ cols, rows, scrollback: SAVED_LINES, allowProposedApi: true });
-    const term: Terminal = { pty, buffer: '', screen, restored, restoredAt, exited: false, dirty: false };
+    if (claude && !this.program) return undefined;
+    const screen = new Screen({ cols: cols ?? 100, rows: rows ?? 30, scrollback: SAVED_LINES, allowProposedApi: true });
+    const pty = claude ? this.startClaude(claude, screen) : this.startShell(screen, start ?? this.defaultCwd(id) ?? homedir());
+    const serial = new SerializeAddon();
+    screen.loadAddon(serial);
+    const modes = new Map<number, boolean>();
+    for (const [final, on] of [
+      ['h', true],
+      ['l', false],
+    ] as const)
+      screen.parser.registerCsiHandler({ prefix: '?', final }, (params) => {
+        for (const p of params.flat()) if (KEPT_MODES.has(p)) modes.set(p, on);
+        return false;
+      });
+    const term: Terminal = { pty, screen, serial, pending: 0, modes, shell: false, restored, restoredAt, exited: false, dirty: false };
     this.terms.set(id, term);
+    this.listen(id, term);
+    return { restored };
+  }
+
+  private startClaude(chatId: string, { cols, rows }: { cols: number; rows: number }): IPty {
+    const { file, args, cwd, env } = this.program!(chatId);
+    return spawn(file, args, { name: 'xterm-256color', cols, rows, cwd, env });
+  }
+
+  private startShell({ cols, rows }: { cols: number; rows: number }, cwd: string, args?: string[]): IPty {
+    // Harv's environment already has the API credentials stripped (env.ts).
+    const env = process.env as Record<string, string>;
+    const noLogo = /powershell|pwsh/i.test(this.shell) ? ['-NoLogo'] : [];
+    return spawn(this.shell, args ?? noLogo, { name: 'xterm-256color', cols, rows, cwd, env });
+  }
+
+  private print(id: string, term: Terminal, data: string): void {
+    term.pending += 1;
+    term.screen.write(data, () => (term.pending -= 1));
+    term.dirty = true;
+    this.events.data(id, data);
+  }
+
+  private listen(id: string, term: Terminal): void {
+    const { pty } = term;
+    // A program that was replaced may still print or report its end.
     pty.onData((data) => {
-      term.buffer = (term.buffer + data).slice(-SCROLLBACK_CHARS);
-      term.screen.write(data);
-      term.dirty = true;
-      this.events.data(id, data);
+      if (term.pty === pty && this.terms.get(id) === term) this.print(id, term, data);
     });
     pty.onExit(({ exitCode }) => {
+      if (term.pty !== pty) return;
+      const claude = claudeChatOf(id);
+      if (claude && !term.shell && this.terms.get(id) === term) {
+        try {
+          return this.toShell(id, term, claude);
+        } catch {
+          // No shell: the view says it has closed.
+        }
+      }
       term.exited = true;
       this.events.exit(id, exitCode);
     });
-    return { restored, data: term.buffer };
+  }
+
+  /** /exit leaves Claude Code for the user's own shell, like in any terminal (the user, 2026-12-23). */
+  private toShell(id: string, term: Terminal, chatId: string): void {
+    const cwd = this.defaultCwd(`terminal-${chatId}`) ?? homedir();
+    const note = 'Claude Code closed. Type claude to go back in where you left off.';
+    const powershell = /powershell|pwsh/i.test(this.shell);
+    // PowerShell clears the screen as it starts, so there the note comes from the shell itself.
+    const args = powershell ? ['-NoLogo', '-NoExit', '-Command', `Write-Host '${note}' -ForegroundColor Gray`] : undefined;
+    term.pty = this.startShell(term.screen, cwd, args);
+    term.shell = true;
+    this.listen(id, term);
+    if (!powershell) this.print(id, term, `\x1b[37m${note}\x1b[0m\r\n`);
+  }
+
+  /** Claude Code again in its terminal, in the same conversation: the newest installed version (/restart), or from the shell after /exit. */
+  restartClaude(id: string): void {
+    const term = this.terms.get(id);
+    const claude = claudeChatOf(id);
+    if (!term || !claude || !this.program) return;
+    const old = term.pty;
+    const alive = !term.exited;
+    // From here on nothing of the old one counts, its exit included.
+    term.pty = this.startClaude(claude, term.screen);
+    if (alive) {
+      try {
+        old.kill();
+      } catch {
+        // Already gone.
+      }
+    }
+    Object.assign(term, { shell: false, exited: false });
+    term.pending += 1;
+    term.screen.write('\x1bc', () => (term.pending -= 1));
+    term.modes.clear();
+    this.events.data(id, '', true);
+    this.listen(id, term);
+  }
+
+  /**
+   * What a dashboard that attaches shows: the screen itself. The last 200,000 characters of output used to be sent
+   * again, but Claude Code only writes what changes: in a long session its input box and status line were
+   * drawn before those, and only single letters and digits came back (the user's screenshot, 2026-12-23).
+   */
+  async replay(id: string): Promise<TerminalReplay | undefined> {
+    const term = this.terms.get(id);
+    if (!term) return undefined;
+    // All of it drawn first; nothing can arrive between the last look and the answer.
+    while (term.pending > 0) await new Promise<void>((done) => term.screen.write('', done));
+    if (this.terms.get(id) !== term) return undefined;
+    const modes = [...term.modes].map(([mode, on]) => `\x1b[?${mode}${on ? 'h' : 'l'}`).join('');
+    return { restored: term.restored, data: term.serial.serialize({ scrollback: SAVED_LINES }) + modes };
   }
 
   /**
@@ -245,9 +362,31 @@ export class TerminalManager {
     return term ? tail(this.lines(term).slice(-count)) : undefined;
   }
 
+  /** Runs right now. A Claude Code terminal left for the shell doesn't: a task pasted there would run as a command. */
+  running(id: string): boolean {
+    const term = this.terms.get(id);
+    return !!term && !term.exited && !term.shell;
+  }
+
+  /** Types `text` as one paste and presses Enter (a program's own input line). */
+  async paste(id: string, text: string): Promise<void> {
+    this.input(id, `\x1b[200~${text.replaceAll('\x1b', '')}\x1b[201~`);
+    await sleep(300);
+    this.input(id, '\r');
+  }
+
   input(id: string, data: string): void {
     const term = this.terms.get(id);
-    if (term && !term.exited) term.pty.write(data);
+    if (!term || term.exited) return;
+    if (data === '\r' && claudeChatOf(id) && this.program && this.runsClaude(term)) return this.restartClaude(id);
+    term.pty.write(data);
+  }
+
+  private runsClaude(term: Terminal): boolean {
+    const buf = term.screen.buffer.active;
+    const line = (y: number, end?: number) => buf.getLine(buf.baseY + y)?.translateToString(true, 0, end) ?? '';
+    const above = Array.from({ length: buf.cursorY }, (_, y) => line(y));
+    return wantsClaude(line(buf.cursorY, buf.cursorX), above, term.shell);
   }
 
   resize(id: string, cols: number, rows: number): void {
@@ -271,7 +410,7 @@ export class TerminalManager {
   }
 
   private save(id: string, term: Terminal): void {
-    if (!term.dirty || isIncognito(id)) return;
+    if (!term.dirty || isIncognito(id) || claudeChatOf(id)) return;
     term.dirty = false;
     const lines = this.lines(term);
     // A restored shell nobody typed in keeps the old save as it was (no extra divider each restart).

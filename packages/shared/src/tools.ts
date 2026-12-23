@@ -1,13 +1,20 @@
 import type { Attachment } from './chat.ts';
 
 /** Tools a chat can switch to from its view menu. The browser is one for all chats (docs/PLAN.md §6x), shown in whichever chat picks it. */
-export type ToolKind = 'terminal' | 'files' | 'browser';
+export type ToolKind = 'terminal' | 'files' | 'browser' | 'claude';
 
 /** What a chat shows: its conversation or one of its tools. */
 export type ChatView = 'chat' | ToolKind;
 
 /** A chat's terminal id on the server. */
 export const terminalId = (chatId: string) => `terminal-${chatId}`;
+
+/** The pseudo-terminal of a chat's Claude Code view (docs/PLAN.md §6ah). */
+const CLAUDE = '-claude';
+export const claudeTerminalId = (chatId: string) => `${terminalId(chatId)}${CLAUDE}`;
+/** The chat a Claude Code terminal belongs to; null for a plain terminal. */
+export const claudeChatOf = (id: string): string | null =>
+  id.startsWith('terminal-') && id.endsWith(CLAUDE) ? id.slice('terminal-'.length, -CLAUDE.length) : null;
 
 /**
  * The tab Harv's terminal_run uses for a chat: a tab of its own next to it, never the chat's own view
@@ -123,7 +130,7 @@ export type ToolClientMessage =
   /** Saves the dashboard's layout (debounced on the dashboard's side). */
   | { type: 'ui.save'; state: UiState }
   /** Shows a terminal, starting it (in `cwd`, or where it was before a restart) if it isn't running. */
-  | { type: 'term.attach'; id: string; cwd?: string }
+  | { type: 'term.attach'; id: string; cwd?: string; cols?: number; rows?: number }
   /** Ends a terminal (its chat closed the tool). */
   | { type: 'term.close'; id: string }
   | { type: 'term.input'; id: string; data: string }
@@ -141,8 +148,10 @@ export type ToolServerMessage =
    * the chat that asked, when it's that chat's own terminal tab (terminalTabOf): made next to it if needed.
    */
   | { type: 'term.show'; tabId: string; from?: string }
+  /** Harv opened this chat's Claude Code view (claude_code): the chat shows it in place. */
+  | { type: 'claude.show'; tabId: string }
   /** Harv opens a page in the shared browser (browser_open): that chat shows its Browser view. */
-  | { type: 'browser.show'; tabId: string }
+  | { type: 'browser.show'; tabId: string; front?: boolean }
   /**
    * The other device's tabs and drafts are newer: the dashboard shows them (its own tab and tools stay).
    * `windows`: from another window of this same Harv (the app and a browser tab), which

@@ -10,11 +10,13 @@ import type { Delegate } from './chatTools.ts';
 import { toCommandInfo } from './commands.ts';
 import { describeTool, MEMORY_TOOLS } from './guard.ts';
 import { DESKTOP_SERVER, isDesktopTool } from '../safety/desktop.ts';
-import { callCost, type CallTokens } from '../usage/price.ts';
+import { callCost, replyCost, type CallTokens } from '../usage/price.ts';
 import { memoryChanges, memoryNote, memorySnapshot, projectMemories, type MemorySeen } from './memory.ts';
 import { buildOptions, SUBSCRIPTION_KEY_SOURCES, todayText, type ChatContext } from './options.ts';
 import { AsyncQueue } from './queue.ts';
 import { killShellTree } from './killTree.ts';
+import { ReplyDraft } from './replyDraft.ts';
+import { StepPace } from './stepPace.ts';
 import { TaskTracker } from './tasks.ts';
 
 type Emit = (msg: ChatServerMessage) => void;
@@ -86,6 +88,13 @@ const SETTING_CONFIRM = /^(Set model to|Set effort (level )?to|Effort (level )?s
 // eslint-disable-next-line no-control-regex -- terminal colour codes start with ESC
 const ANSI = /\x1b\[[0-9;]*m/g;
 
+/**
+ * Claude Code ended because the computer shut down or logged off: Windows' STATUS_CONTROL_C_EXIT
+ * (3221225786, seen at a shutdown on 2026-12-08), or SIGTERM/SIGHUP on Linux. Not an error to show.
+ */
+export const endedByShutdown = (message: string): boolean =>
+  /exited with code (3221225786|-1073741510|129|143)\b|\b(signal )?SIG(TERM|HUP)\b/.test(message);
+
 const ERROR_TEXT: Record<string, string> = {
   rate_limit: 'Claude Pro usage limit reached. Harv will be able to continue after the limit resets.',
   authentication_failed: 'Claude Code isn’t logged in. Run `claude` in a terminal and log in with your subscription.',
@@ -93,6 +102,24 @@ const ERROR_TEXT: Record<string, string> = {
   overloaded: 'Claude is overloaded right now. Try again in a moment.',
   model_not_found: 'That model isn’t available on your plan.',
 };
+
+/** A step running this long gets one line in the chat (2026-12-13: six silent minutes, "are you stuck?"). */
+const SLOW_STEP_MS = 3 * 60_000;
+/** Steps that wait on purpose: a helper at work, a question or card for the user, a command that sleeps. */
+const WAITS = /^(Agent|Task|AskUserQuestion|ExitPlanMode|TaskOutput|mcp__harv__(format_drive|hand_off))$/;
+const SLEEPS = /\b(start-)?sleep\b|\btimeout\s+\/t\b|\bwait-(process|job|event)\b/i;
+const spent = (ms: number) => (ms < 90_000 ? `${Math.round(ms / 1000)} s` : `${Math.round(ms / 60_000)} min`);
+
+/**
+ * What Harv is told after a stop in the middle of a step. Claude Code only says "the user rejected it", so
+ * Harv told the user they had refused a prompt they never saw, and ran the same hanging call again.
+ */
+export const cutOffNote = (step: string, ms: number) =>
+  `[Your last step (${step}) had been running for ${spent(ms)} without finishing when the user's message stopped it. Nobody refused or blocked it; "rejected" above only means that. ${
+    ms >= 30_000
+      ? "It was slow or hung. If they ask, say so plainly. Don't run the same call again as it was: make it smaller, give it its own time limit, or run it in the background and look at its progress."
+      : 'Go by their message now.'
+  }]`;
 
 /** "claude-fable-5-2" or "fable" → "fable" (the router's model names). */
 export const modelFamily = (model: string) => /fable|opus|sonnet|haiku/i.exec(model)?.[0]?.toLowerCase() ?? model;
@@ -112,6 +139,28 @@ export class ChatSession {
   private ended = false;
   /** Watches this reply's tool results for a struggle (AUTO's step-up mid-reply). */
   private struggle = new StruggleWatch();
+  /** The steps running now, with the timer that says one is slow. */
+  private steps = new Map<string, { what: string; at: number; slow?: NodeJS.Timeout }>();
+  /** The step a stop cut off, told to Harv with the next message. */
+  private cutOff: string | null = null;
+
+  private stepStarted(id: string, name: string, input: Record<string, unknown>, detail: string): void {
+    const what = `${name}${detail ? `: ${detail.replace(/\s+/g, ' ').slice(0, 90)}` : ''}`;
+    const quiet = WAITS.test(name) || SLEEPS.test(String(input.command ?? ''));
+    const slow = quiet
+      ? undefined
+      : setTimeout(() => {
+          const message = `This step has been running for ${spent(SLOW_STEP_MS)} and may be stuck: ${what}. Stop ends it, and Harv then tries another way.`;
+          if (this.steps.has(id)) this.emit({ type: 'chat.notice', tabId: this.tabId, message });
+        }, SLOW_STEP_MS);
+    slow?.unref();
+    this.steps.set(id, { what, at: Date.now(), ...(slow ? { slow } : {}) });
+  }
+
+  private stepEnded(id: string): void {
+    clearTimeout(this.steps.get(id)?.slow);
+    this.steps.delete(id);
+  }
   /** Harv switched model or effort for this reply (at its start or a step-up): Claude Code's "Set model to…" note isn't shown. */
   private retuned = false;
   /**
@@ -143,8 +192,11 @@ export class ChatSession {
   private said = false;
   busy = false;
   toolRunning = false;
-  /** Messages handed to Claude mid-reply that it hasn't taken yet (`fold`). */
-  private folding = new Set<string>();
+  /** Messages handed to Claude mid-reply that it hasn't taken yet (`fold`), with the memory notes each brought. */
+  private folding = new Map<string, string[]>();
+  private pace = new StepPace();
+  /** The text that may be the answer, held until it is final (replyDraft.ts). */
+  private draft = new ReplyDraft();
   /** The CLI reports when it takes each message (command_lifecycle): only then is handing over safe. */
   private lifecycle = false;
   /** The tool running now, for the status pill ("working · Read"). */
@@ -165,6 +217,11 @@ export class ChatSession {
   private contextIn = 0;
   /** The process's cumulative notional cost at the last result: each turn's own cost is the difference (the SDK's `total_cost_usd` adds up). */
   private costSoFar = 0;
+  /** A picked-up session's first total holds what it cost before (replyCost). */
+  private costResumed = false;
+  /** What this reply's own calls cost so far, and how many there were (its steps). */
+  private replySpend = 0;
+  private replySteps = 0;
   /** The model family of the API call being streamed ("opus"). */
   private callModel = '';
   /** Subagents and shells this chat runs in the background, for the strip above the prompt. */
@@ -188,6 +245,7 @@ export class ChatSession {
     mode: Omit<ChatContext, 'store' | 'tabId' | 'gate' | 'delegate'> = {},
   ) {
     this.resume = start.resume;
+    this.costResumed = !!start.resume;
     this.chainEnd = start.resumeAt ?? start.chainEnd;
     // A project chat's prompt holds the project's own notes in full: no message brings them again.
     if (mode.project) for (const n of projectMemories(mode.project.name)) this.seenMemories.shown.add(n);
@@ -234,7 +292,11 @@ export class ChatSession {
     this.retuned = switching;
     this.newTurn();
     this.setBusy(true);
-    const message = raw ? content : this.withMemoryNote(content, cue);
+    let message = raw ? content : this.withMemoryNote(content, cue);
+    if (!raw && this.cutOff) {
+      message = typeof message === 'string' ? `${this.cutOff}\n\n${message}` : [{ type: 'text', text: this.cutOff }, ...message];
+      this.cutOff = null;
+    }
     const uuid = randomUUID();
     const mark: TurnMark = { uuid, ...(this.chainEnd ? { forkAt: this.chainEnd } : {}) };
     this.chainEnd = uuid;
@@ -244,17 +306,42 @@ export class ChatSession {
 
   /**
    * A message the user typed while this reply runs, handed to Claude like Claude Code does: it goes
-   * in at the reply's next step (after the running tool), or runs right after the reply. It can't be
-   * taken back once handed over (the SDK has no cancel for it), so Harv hands it over only at a tool
-   * step. False when it can't (no reply running, or this CLI doesn't report when it takes messages).
+   * in at the reply's next step (after the running tool), or runs right after the reply. `takeBack` gets
+   * it back until Claude has read it. False when it can't (no reply running, or this CLI doesn't report when it takes messages).
    */
   fold(id: UUID, content: string | ContentBlockParam[], cue?: MemoryCue): boolean {
     if (this.closed || this.ended || !this.busy || !this.lifecycle) return false;
-    this.folding.add(id);
+    const { shown, hinted } = this.seenMemories;
+    const before = new Set([...shown, ...hinted]);
     const notes = cue && this.topicNotes(cue);
+    this.folding.set(
+      id,
+      [...shown, ...hinted].filter((n) => !before.has(n)),
+    );
     if (notes) content = typeof content === 'string' ? `${notes}\n\n${content}` : [{ type: 'text', text: notes }, ...content];
     this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid: id, priority: 'next' });
     return true;
+  }
+
+  /** Takes a handed-over message back before Claude reads it (the user edits or removes it); false when it's too late. */
+  async takeBack(id: string): Promise<boolean> {
+    if (this.closed || this.ended || !this.folding.has(id)) return false;
+    // In the SDK's code since 0.3.x, not in its types yet.
+    const q = this.q as unknown as { cancelAsyncMessage?: (uuid: string) => Promise<boolean> };
+    const ok = (await q.cancelAsyncMessage?.(id).catch(() => false)) === true;
+    if (!ok) return false;
+    // The notes that went with it never arrived: they may come again.
+    for (const name of this.folding.get(id) ?? []) {
+      this.seenMemories.shown.delete(name);
+      this.seenMemories.hinted.delete(name);
+    }
+    this.folding.delete(id);
+    return true;
+  }
+
+  /** The note between tool calls when this reply goes in many single small steps (stepPace.ts). */
+  paceNote(): string {
+    return this.pace.note();
   }
 
   /**
@@ -284,7 +371,7 @@ export class ChatSession {
   private topicNotes(cue: MemoryCue): string | null {
     const { shown, hinted } = this.seenMemories;
     const before = new Set([...shown, ...hinted]);
-    const note = memoryNote(cue.text, cue.picked ?? [], this.seenMemories);
+    const note = memoryNote(cue.text, cue.picked, this.seenMemories);
     const full = [...shown].filter((n) => !before.has(n));
     const maybe = [...hinted].filter((n) => !before.has(n));
     const parts = [full.join(', '), maybe.length ? `maybe ${maybe.join(', ')}` : ''].filter(Boolean);
@@ -295,6 +382,8 @@ export class ChatSession {
   async stop(): Promise<void> {
     if (!this.busy) return;
     this.stopping = true;
+    const step = [...this.steps.values()].at(-1);
+    this.cutOff = step ? cutOffNote(step.what, Date.now() - step.at) : null;
     await this.q.interrupt();
   }
 
@@ -331,6 +420,8 @@ export class ChatSession {
   /** A turn begins: nothing said yet, and the status line's token count starts from zero. */
   private newTurn() {
     this.said = false;
+    this.pace = new StepPace();
+    this.draft.newTurn();
     this.turnTokens = 0;
     this.streamChars = 0;
     this.thinkingTokens = 0;
@@ -352,7 +443,13 @@ export class ChatSession {
     void Promise.race([stops, new Promise((r) => setTimeout(r, 5000))]).finally(end);
   }
 
+  /** The source check sent this answer back: it never shows (or goes off the screen), the checked one will. */
+  dropAnswer(answer: string): void {
+    if (this.draft.sentBack(answer)) this.emit({ type: 'chat.retract', tabId: this.tabId });
+  }
+
   private say(text: string) {
+    if (!text) return;
     this.said = true;
     this.emit({ type: 'chat.assistant', tabId: this.tabId, text });
   }
@@ -392,18 +489,25 @@ export class ChatSession {
       const message = ev.message as { usage?: Usage; model?: string } | undefined;
       const u = message?.usage ?? {};
       this.callModel = modelFamily(message?.model ?? this.model);
-      this.hooks.onSpend?.(callCost(this.callModel, { ...u, output_tokens: 0 }));
+      this.replySteps++;
+      this.spend(callCost(this.callModel, { ...u, output_tokens: 0 }));
       this.contextIn = (u.input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0);
       if (this.contextIn > 0) this.emit({ type: 'chat.context', tabId: this.tabId, tokens: this.contextIn });
     } else if (ev.type === 'message_delta' && this.contextIn > 0) {
       const out = (ev.usage as Usage | undefined)?.output_tokens ?? 0;
-      this.hooks.onSpend?.(callCost(this.callModel, { output_tokens: out }));
+      this.spend(callCost(this.callModel, { output_tokens: out }));
       this.emit({ type: 'chat.context', tabId: this.tabId, tokens: this.contextIn + out });
     }
   }
 
+  private spend(usd: number) {
+    this.replySpend += usd;
+    this.hooks.onSpend?.(usd);
+  }
+
   private setBusy(busy: boolean, toolRunning = false) {
     this.busy = busy;
+    if (!busy) for (const id of [...this.steps.keys()]) this.stepEnded(id);
     this.toolRunning = toolRunning;
     if (!toolRunning) this.toolName = undefined;
     this.hooks.onStateChange();
@@ -426,10 +530,15 @@ export class ChatSession {
         resumeFailed = true;
         this.hooks.onResumeFailed();
       } else if (!this.closed) {
-        this.emit({ type: 'chat.error', tabId: this.tabId, message: `Claude session ended: ${(err as Error).message}` });
+        const message = (err as Error).message;
+        // The computer shutting down or logging off ends Claude Code too: no error, the next message starts it again.
+        if (!endedByShutdown(message)) this.emit({ type: 'chat.error', tabId: this.tabId, message: `Claude session ended: ${message}` });
+        else if (this.busy)
+          this.emit({ type: 'chat.notice', tabId: this.tabId, message: 'Harv stopped: the computer shut down during this reply.' });
       }
     } finally {
       this.ended = true;
+      this.say(this.draft.release());
       if (this.busy) this.emit({ type: 'chat.done', tabId: this.tabId, ok: false, stopped: this.stopping });
       this.setBusy(false);
       // A dead session left in place swallowed every later message (the tab stayed "thinking").
@@ -498,6 +607,7 @@ export class ChatSession {
         if (Array.isArray(content)) {
           for (const block of content) {
             if (block.type !== 'tool_result') continue;
+            this.stepEnded(block.tool_use_id);
             const output =
               typeof block.content === 'string'
                 ? block.content
@@ -521,7 +631,10 @@ export class ChatSession {
         const ev = msg.event;
         if (ev.type === 'content_block_delta' && ev.delta.type === 'text_delta') {
           if (ev.delta.text.trim()) this.gate.spoke(tabId);
-          this.emit({ type: 'chat.delta', tabId, text: ev.delta.text });
+          if (this.draft.live) this.emit({ type: 'chat.delta', tabId, text: ev.delta.text });
+        } else if (ev.type === 'content_block_start' && ev.content_block.type === 'tool_use') {
+          // What was said before this step was on the way to it: it shows while the step is still being written.
+          this.say(this.draft.step());
         } else if (ev.type === 'content_block_start' && ev.content_block.type === 'thinking') {
           this.thought = { index: ev.index, at: Date.now(), text: '' };
         } else if (ev.type === 'content_block_delta' && ev.delta.type === 'thinking_delta' && this.thought?.index === ev.index) {
@@ -575,6 +688,8 @@ export class ChatSession {
             const command = (block.input as { command?: unknown } | undefined)?.command;
             this.struggle.toolUse(block.id, typeof command === 'string' ? command : undefined);
             usedTool = true;
+            this.say(this.draft.step());
+            this.pace.tool(msg.message.id, block.name);
             if (MEMORY_TOOLS.includes(block.name)) this.usedMemoryTool = true;
             // A note Harv read with recall is in this chat now: it doesn't join a later message again.
             if (block.name === 'mcp__harv__recall') {
@@ -587,17 +702,19 @@ export class ChatSession {
               text = '';
             }
             const input = (block.input ?? {}) as Record<string, unknown>;
+            const detail = describeTool(block.name, input, (id) => this.store.title(id));
+            this.stepStarted(block.id, block.name, input, detail ?? '');
             this.emit({
               type: 'chat.tool',
               tabId,
               id: block.id,
               // Harv's own tools by their short name; desktop control as "desktop · open Calculator".
               name: isDesktopTool(block.name) ? DESKTOP_SERVER : block.name.replace(/^mcp__harv__/, ''),
-              detail: describeTool(block.name, input, (id) => this.store.title(id)),
+              detail,
             });
           }
         }
-        if (text) this.say(text);
+        if (text) this.say(this.draft.hold(text));
         if (usedTool) {
           this.setBusy(true, true);
           // A tool is running: messages the user queued can go in now, and Claude reads them after it.
@@ -611,11 +728,16 @@ export class ChatSession {
         if (this.usedMemoryTool) this.memory = memorySnapshot();
         this.usedMemoryTool = false;
         const ok = msg.subtype === 'success' && !msg.is_error;
+        this.say(this.draft.release());
         // A command that answered without a message (e.g. /clear) still shows what it said.
         if (ok && !this.said && msg.result.trim()) this.say(msg.result.trim());
         const total = typeof msg.total_cost_usd === 'number' ? msg.total_cost_usd : this.costSoFar;
-        const costUsd = total >= this.costSoFar ? total - this.costSoFar : total;
+        const costUsd = replyCost(total, this.costSoFar, this.replySpend, this.costResumed);
+        const steps = this.replySteps;
         this.costSoFar = total;
+        this.costResumed = false;
+        this.replySpend = 0;
+        this.replySteps = 0;
         let error: string | undefined;
         if (!ok && !this.stopping && !this.limitShown)
           error = msg.subtype === 'success' ? msg.result : msg.errors.join('; ') || msg.subtype;
@@ -632,6 +754,7 @@ export class ChatSession {
             outputTokens: msg.usage.output_tokens,
             durationMs: msg.duration_ms,
             costUsd,
+            steps,
           },
         });
         this.stopping = false;

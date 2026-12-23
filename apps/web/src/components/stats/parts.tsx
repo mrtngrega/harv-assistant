@@ -3,6 +3,21 @@ import { WARN_AT } from '../../lib/format.ts';
 
 export const barColor = (value: number | undefined) => ((value ?? 0) >= WARN_AT ? 'var(--color-warn)' : 'var(--color-accent)');
 
+/** A change of at least this many points slides; a smaller one jumps (an idle CPU wobbles 3 → 10 → 4%). */
+export const SLIDE_MIN = 10;
+
+/**
+ * Whether a bar slides to its newest value. Loads move a point or two every second, and sliding each of
+ * those kept the app's GPU process at ~14% of a core with Harv idle (2026-12-13); jumping them: ~2%.
+ */
+export function useSlide(value: number): boolean {
+  const [last, setLast] = useState({ value, slide: false });
+  if (last.value === value) return last.slide;
+  const next = { value, slide: Math.abs(value - last.value) >= SLIDE_MIN };
+  setLast(next);
+  return next.slide;
+}
+
 /**
  * A bar that slides to each new value. It scales (a transform the compositor animates by itself)
  * instead of changing its width: a width animation repaints every frame, and under the frosted
@@ -11,10 +26,11 @@ export const barColor = (value: number | undefined) => ((value ?? 0) >= WARN_AT 
  */
 export function Bar({ value, height = 3, color }: { value: number | undefined; height?: number; color?: string }) {
   const share = Math.max(0, Math.min(100, value ?? 0)) / 100;
+  const slide = useSlide(share * 100);
   return (
     <div className="overflow-hidden rounded-full bg-white/10" style={{ height }}>
       <div
-        className="h-full origin-left rounded-full bar-slide will-change-transform"
+        className={`h-full origin-left rounded-full will-change-transform ${slide ? 'bar-slide' : ''}`}
         style={{ transform: `scaleX(${share})`, background: color ?? barColor(value) }}
       />
     </div>
@@ -99,13 +115,19 @@ export function ThreadBars({ loads }: { loads: number[] }) {
   return (
     <div role="img" aria-label="Load per CPU thread" className="flex h-[30px] items-end gap-0.5">
       {loads.map((load, i) => (
-        <div
-          key={i}
-          className="h-full flex-1 origin-bottom rounded-[2px] bar-slide will-change-transform"
-          style={{ transform: `scaleY(${Math.max(4, load) / 100})`, background: barColor(load), opacity: 0.85 }}
-        />
+        <ThreadBar key={i} load={load} />
       ))}
     </div>
+  );
+}
+
+function ThreadBar({ load }: { load: number }) {
+  const slide = useSlide(load);
+  return (
+    <div
+      className={`h-full flex-1 origin-bottom rounded-[2px] will-change-transform ${slide ? 'bar-slide' : ''}`}
+      style={{ transform: `scaleY(${Math.max(4, load) / 100})`, background: barColor(load), opacity: 0.85 }}
+    />
   );
 }
 
