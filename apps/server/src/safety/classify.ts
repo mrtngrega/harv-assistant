@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { realpathSync, existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Tier } from '@harv/shared';
 import { IS_WINDOWS } from '../platform.ts';
@@ -862,6 +862,47 @@ const writesFile = (command: string) => />/.test(command.replace(/\d?>\s*(&\d|\$
 /** A package manager installing (sudo for that runs: "normal installs just run", the user's rule 2026-11-11). */
 const PACKAGE_INSTALL = /^(dnf|yum|apt|apt-get|zypper|pacman|flatpak|snap|rpm-ostree)\s+(-y\s+)?(install|-S\b|in\b)/i;
 
+/** A statement whose output or loop variable later ones can use. */
+const KEEPS_OUTPUT =
+  /^\s*(\$?[\w:]+\s*=|(for|foreach|while|until|read|mapfile|readarray|select)\b)|\s-(ov|outvariable|pv|pipelinevariable)\b/i;
+
+/**
+ * Every `..` in the command is a plain path that stays in the workspace (or ~/.harv/tools) from the folder it runs in:
+ * `cd ~/.harv/workspace/edit && ffmpeg -i ../in/a.mp4 out.mp4` was held as a climb into ~/.harv (a report,
+ * 2026-12-27). Only what can be read off the text: anything built (`$`, `{}`, globs, code, parentheses) still counts.
+ */
+function climbsStayInside(shell: string, start: string): boolean {
+  if (/[()`]/.test(shell)) return false;
+  const free = (p: string) =>
+    /[\\/]\.harv[\\/](workspace|tools)([\\/]|$)/i.test(p) || (isInside(p, join(WORKSPACE, '..')) && !isHarvData(p));
+  const plain = (w: string) => !/["'$`{}*?[\]%!^<>]/.test(w);
+  let dir = start;
+  for (const segment of splitCommand(shell)) {
+    const ws = words(segment).map(unquote);
+    if (/^(cd|chdir|set-location|sl|pushd)$/i.test(ws[0] ?? '')) {
+      if (ws.length !== 2 || !plain(ws[1]!) || ws[1]!.startsWith('-')) return false;
+      dir = fullPath(ws[1]!, dir);
+      // A link in the workspace can lead out of it.
+      if (!free(dir) || (existsSync(dir) && !free(realpathSync(dir)))) return false;
+      continue;
+    }
+    if (/^popd$/i.test(ws[0] ?? '')) return false;
+    for (const w of ws) {
+      if (!/(?<![\w.])\.\.(?![\w.])/.test(w)) continue;
+      const path = w.replace(/^-{0,2}[\w-]+=/, '');
+      // `..` only in front: `link/../x` can be somewhere else than it reads.
+      if (
+        !plain(path) ||
+        !/^(\.\.[\\/])*\.\.([\\/](?!\.\.)[^:]*)?$/.test(path) ||
+        /[\\/]\.\.([\\/]|$)/.test(path.replace(/^(\.\.[\\/])+/, ''))
+      )
+        return false;
+      if (!free(fullPath(path, dir))) return false;
+    }
+  }
+  return true;
+}
+
 /** One Windows package install and nothing else (persona rule 17: a normal install is no admin question). */
 const isPlainInstall = (command: string) => /^\s*(winget|choco)(\.exe)?\s+install\s[^;&|\n<>`$(){}]*$/i.test(command.trim());
 
@@ -1308,7 +1349,8 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
   // …but from inside them (a `cd`, or the folder a normal chat starts in) any `..` can climb out to the rest of
   // ~/.harv, however it is written (`$PWD/../backups`, `{../backups,x}`, `./../x`); `a..b` is a git range.
   const inside = changesDir ? /\.harv[\\/]+(workspace|tools)(?![\w.-])/i.test(command) : isInside(cwd, WORKSPACE);
-  const climbs = inside && /(?<![\w.])\.\.(?![\w.])/.test(command);
+  const CLIMB = /(?<![\w.])\.\.(?![\w.])/;
+  const climbs = inside && CLIMB.test(command) && !(bodies.every((b) => !CLIMB.test(b.text)) && climbsStayInside(shell, cwd));
   const harvIn = (text: string) => climbs || HARV_PATH.test(text) || pathsInCommand(text, cwd).some(isHarvData);
   // A copy out of ~/.harv (a backup of harv.db to the temp folder) only reads Harv's data (2026-11-14 hold).
   const copiesOut = (s: string) => {
@@ -1345,10 +1387,18 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
     mentions((p) => isClaudeHistory(p) && !isClaudeMemory(p), /\.claude[\\/]+projects[\\/]+(?![^\\/\s"']+[\\/]+memory\b)/i, text);
   // A copy out of the history only reads it: Gmail attachments are saved there (2026-12-27). What the copies' own
   // text can't show (a `cd`, a variable that holds a history path) still counts: it stays in the rest.
-  const besideCopies = segments.filter((s) => {
-    const to = changesDir ? undefined : copyDestination(s);
-    return to === undefined || inHistory(`to "${to}"`);
-  });
+  // A statement that only reads the history changes nothing in another one's place either (`git fetch; ls ~/.claude/projects`,
+  // a report of 2026-12-27). A pipe carries what it read on, and so do a variable, `$( )` and `$_`: those count.
+  const handsOn = changesDir || /\$\(|`|\$_|!\$|\$\^/.test(shell);
+  const statements = splitCommand(shell, false).filter(
+    (p) => handsOn || KEEPS_OUTPUT.test(p) || !splitCommand(p).every((s) => readOnly(s) || inert(s)),
+  );
+  const besideCopies = statements
+    .flatMap((p) => splitCommand(p))
+    .filter((s) => {
+      const to = changesDir ? undefined : copyDestination(s);
+      return to === undefined || inHistory(`to "${to}"`);
+    });
   const onlyCopies = besideCopies.length < segments.length && !writesFile(shell) && !changingBodies;
   if ((changingOwn || writesFile(shell) || changingBodies) && inHistory(onlyCopies ? besideCopies.join('\n') : undefined)) {
     return askFirst("It changes Claude Code's session history.", summary);

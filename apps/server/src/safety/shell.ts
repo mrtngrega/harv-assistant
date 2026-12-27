@@ -197,7 +197,7 @@ export function runningText(command: string, ctx: ClassifyContext = {}): string 
 export const EXECUTABLE = /\.(exe|bat|cmd|ps1|vbs|js|jse|wsf|msi|scr|com|lnk|reg|py|sh)$/i;
 
 /** The parts of a command chain: `a && b; c | d` → [a, b, c, d]. Separators inside quotes (`-match 'a|b'`) don't split. */
-export function splitCommand(command: string): string[] {
+export function splitCommand(command: string, pipes = true): string[] {
   const out: string[] = [];
   let current = '';
   let quote = '';
@@ -209,7 +209,7 @@ export function splitCommand(command: string): string[] {
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       current += ch;
-    } else if (/[;|\n\r]/.test(ch) || (ch === '&' && command[i + 1] === '&')) {
+    } else if ((ch !== '|' || pipes || command[i + 1] === '|') && (/[;|\n\r]/.test(ch) || (ch === '&' && command[i + 1] === '&'))) {
       if (command[i + 1] === ch) i++;
       out.push(current);
       current = '';

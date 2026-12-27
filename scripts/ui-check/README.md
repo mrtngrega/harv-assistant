@@ -39,6 +39,7 @@ Small scripts for looking at the running dashboard the way a person would, witho
 | `claude-rate.ts <out> "<prompt>"` | What the meter charges for interactive Claude Code on one read-only job (`npx tsx`; **uses the plan**, ~6 points). The meter lags by minutes: wait until it stands still. |
 | `windows-admin.py` | Administrator rights in the real desktop server: opens Disk Management (moved, readable) and Character Map (must stay without the rights), closes both, nothing elevated stays. Same Python as `windows-pin.py`. |
 | `admin-run.ts` | The `admin_run` tool for real, reading only: rights, folder, Slovak letters, errors, exit code, time limit, Stop. `npx tsx scripts/ui-check/admin-run.ts` |
+| `chat-marks.mjs` | The mark on each chat (ring, check, "!") in the tabs and the history, with made-up server messages; needs four open tabs. |
 | `windows-pin.py [--mcp]` | Windows Harv opens go to his monitor: real little windows on this PC (new, already open, splash first, jumping back); `--mcp` launches and switches through the real desktop server. Run with `~/.harv/windows-mcp/venv/Scripts/python.exe`. |
 | `strip-align.mjs [width] [--app]` | The rows above the command line (fake background tasks + the status line): each piece's offset from its row's centre line, space above/below each band, start and end x. `--app` measures the Harv app (CDP 9444). |
 | `approval-card.mjs [width]` | A fake approval card in the log and over the Files view. |

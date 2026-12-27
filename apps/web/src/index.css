@@ -49,6 +49,18 @@
   animation: fade-in 0.35s ease both;
 }
 
+/* Harv works in this chat: a ring that turns in eight steps (each frame redraws the glass behind it; see .bar-slide). */
+.work-ring {
+  border: 1.5px solid rgb(168 200 232 / 0.25);
+  border-top-color: var(--color-accent);
+  animation: work-ring 1.2s steps(8) infinite;
+}
+@keyframes work-ring {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 @utility animate-blink {
   animation: blink 1.2s infinite;
 }

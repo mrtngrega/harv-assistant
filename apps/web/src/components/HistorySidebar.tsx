@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { getSettings, updateSettings, useProjects, useSettings } from '../lib/useHarvSocket.ts';
 import { HISTORY_QUERY_MAX, type HistoryItem, type Project } from '@harv/shared';
 import { chat, useChatSelect, useHistory } from '../lib/chatStore.ts';
+import { ChatMark, useMark } from './ChatMark.tsx';
 import { Icon } from './tools/explorer/icons.tsx';
 
 const DAY = 86_400_000;
@@ -29,6 +30,7 @@ const ROW_BUTTON = `size-7 cursor-pointer rounded-md bg-[rgb(16_24_34/0.9)] text
 
 function HistoryRow({ item, active, pinned = false }: { item: HistoryItem; active: boolean; pinned?: boolean }) {
   const [confirming, setConfirming] = useState(false);
+  const mark = useMark({ chatId: item.id });
 
   if (confirming) {
     return (
@@ -61,7 +63,9 @@ function HistoryRow({ item, active, pinned = false }: { item: HistoryItem; activ
         {/* One marker column for every row (open dot, project icon), so all titles start at one edge. */}
         <span className={MARK}>
           {/* A pinned chat's marker is a pin, bright while the chat is open. */}
-          {pinned ? (
+          {mark ? (
+            <ChatMark mark={mark} />
+          ) : pinned ? (
             <span aria-label={item.open ? 'open' : undefined} className={item.open ? 'text-accent' : 'text-faint/60'}>
               <Icon name="pin" size={12} />
             </span>
@@ -104,6 +108,7 @@ function togglePin(id: string) {
  */
 function ProjectRow({ project, latest, active }: { project: Project; latest?: HistoryItem; active: boolean }) {
   const tabId = useChatSelect((s) => s.tabs.find((t) => t.projectId === project.id)?.id);
+  const mark = useMark({ projectId: project.id });
   const open = () => {
     if (tabId) chat.setActive(tabId);
     else if (latest) chat.openFromHistory(latest.id);
@@ -119,7 +124,12 @@ function ProjectRow({ project, latest, active }: { project: Project; latest?: Hi
       <span aria-hidden="true" className={`${MARK} text-accent/80`}>
         <Icon name="project" size={12} />
       </span>
-      <span className="truncate">{project.name}</span>
+      <span className="min-w-0 flex-1 truncate">{project.name}</span>
+      {mark && (
+        <span className={MARK}>
+          <ChatMark mark={mark} />
+        </span>
+      )}
     </button>
   );
 }

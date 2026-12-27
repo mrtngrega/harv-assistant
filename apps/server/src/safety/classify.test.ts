@@ -694,6 +694,55 @@ describe('credentials stay blocked (the user’s wish)', () => {
     expect(ask(String.raw`python -c "exec(open('x').read())" C:\Users\me\.claude\projects\C--x\abc.jsonl`)).toMatch(/session history/);
   });
 
+  it('lets `..` stay inside the workspace, and holds every way out of it (a report of 2026-12-27)', () => {
+    const asks = (command: string, tool = 'Bash') => classify(tool, { command }).ask;
+    for (const c of [
+      'cd ~/.harv/workspace/edit && ffmpeg -y -i ../in/a.mp4 -c copy out.mp4',
+      'cd ~/.harv/workspace/a/b && cp ../../x.txt . && python make.py --out=../done.txt',
+    ])
+      expect(asks(c), c).toBeUndefined();
+    for (const c of [
+      'cd ~/.harv/workspace && rm -rf ../backups',
+      'cd ~/.harv/workspace/a && rm -rf ../../backups',
+      'cd ~/.harv/workspace/a && cd ../.. && rm -rf backups',
+      'cd ~/.harv/workspace/a && rm -rf link/../../../backups',
+      'cd ~/.harv/workspace/a && rm -rf ../b/../../backups',
+      'cd ~/.harv/workspace/a && rm -rf "$PWD/../../backups"',
+      'cd ~/.harv/workspace/a && rm -rf ../{../backups,x}',
+      'cd ~/.harv/workspace/a && (cd ..; rm -rf ../backups)',
+      'cd ~/.harv/workspace/a && D=../.. && rm -rf $D/backups',
+      'cd ~/.harv/workspace/a && cp x.json --target=../../ui.json',
+      "cd ~/.harv/workspace/a && python - <<'EOF'\nimport shutil\nshutil.rmtree('../../backups')\nEOF",
+      `cd ~/.harv/workspace/a && python -c "import shutil; shutil.rmtree('../../backups')"`,
+    ])
+      expect(asks(c), c).toMatch(/Harv's own data/);
+  });
+
+  it('lets a look at the session history stand beside work elsewhere (a report of 2026-12-27)', () => {
+    const asks = (command: string, tool = 'Bash') => classify(tool, { command }).ask;
+    for (const c of [
+      'git fetch; git status; ls ~/.claude/projects',
+      "git -C ~/Code/x status -sb; find ~/.claude/projects -name '*.jsonl' -mtime -2 | wc -l",
+      'mkdir -p /tmp/out && ls -la ~/.claude/projects | head -20',
+    ])
+      expect(asks(c), c).toBeUndefined();
+    for (const c of [
+      'git status; rm ~/.claude/projects/C--x/a.jsonl',
+      'ls ~/.claude/projects/C--x/*.jsonl | xargs rm',
+      'find ~/.claude/projects -name "*.jsonl" | xargs rm; git status',
+      'F=~/.claude/projects/C--x/a.jsonl; rm $F',
+      'F=$(ls ~/.claude/projects/C--x/*.jsonl); rm $F',
+      'ls ~/.claude/projects/C--x/a.jsonl; rm $_',
+      'for f in ~/.claude/projects/C--x/*; do rm "$f"; done',
+      'ls ~/.claude/projects | while read d; do rm -r "$d"; done',
+      'cd ~/.claude/projects/C--x; ls; rm a.jsonl',
+      'ls ~/.claude/projects/C--x > /tmp/l; rm ~/.claude/projects/C--x/a.jsonl',
+    ])
+      expect(asks(c), c).toMatch(/session history/);
+    expect(asks('$f = Get-ChildItem ~/.claude/projects/C--x; Remove-Item $f', 'PowerShell')).toMatch(/session history/);
+    expect(asks('Get-ChildItem ~/.claude/projects/C--x | Remove-Item', 'PowerShell')).toMatch(/session history/);
+  });
+
   it('lets a file be copied out of the session history (a Gmail attachment, 2026-12-27), never into it', () => {
     const reason = (command: string, tool = 'Bash') => classify(tool, { command }).reason;
     const blob = '~/.claude/projects/C--x/abc/tool-results/blob.pdf';

@@ -18,6 +18,7 @@ import type {
 } from '@harv/shared';
 import { isTauri } from '@tauri-apps/api/core';
 import { incognitoId, isIncognito, newChatTask, claudeTerminalId, terminalId } from '@harv/shared';
+import { finishedUnseen, saidSomething, seen } from './marks.ts';
 import { createStore } from './createStore.ts';
 import { addAttachment, dropDrafts, replaceDrafts, setDraftText } from './drafts.ts';
 import { onServerMessage, sendMessage } from './socket.ts';
@@ -163,6 +164,7 @@ let shownFor: string | null = null;
 store.subscribe(() => {
   const { activeId, model, effort } = store.get();
   if (activeId === shownFor) return;
+  seen(activeId);
   shownFor = activeId;
   const pick = pickOf(activeId);
   if (pick.model !== model || pick.effort !== effort) store.set((s) => ({ ...s, ...pick }));
@@ -420,6 +422,10 @@ export function applyChatEvent(msg: ChatServerMessage): void {
       });
       break;
     case 'chat.done':
+      if (!msg.stopped && store.get().activeId !== msg.tabId) {
+        const ended = store.get().tabs.find((t) => t.id === msg.tabId);
+        if (ended && saidSomething(ended.lines)) finishedUnseen(msg.tabId);
+      }
       updateTab(msg.tabId, (t) => {
         const done = finishCurrent(t);
         const extra: Line[] = [];

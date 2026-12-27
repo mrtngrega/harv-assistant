@@ -18,7 +18,9 @@ import { HELP, parseCommand } from '../lib/commands.ts';
 import { useCatalog, useSettings } from '../lib/useHarvSocket.ts';
 import { chat, getChatState, SETTINGS_TAB, startQuestions, tabTitle, useChat } from '../lib/chatStore.ts';
 import { useSafety } from '../lib/safetyStore.ts';
-import { groupLines, heldSteps, heldWaiting, isHeld } from '../lib/turns.ts';
+import { markOf, useUnseen } from '../lib/marks.ts';
+import { ChatMark } from './ChatMark.tsx';
+import { groupLines, heldSteps, isHeld } from '../lib/turns.ts';
 import { followsAfterScroll, USER_SCROLL_MS } from '../lib/stick.ts';
 import { ApprovalCard } from './ApprovalCard.tsx';
 import { PreviewPane } from './chat/PreviewPane.tsx';
@@ -75,6 +77,7 @@ export function ChatPanel() {
   const tabs = hydrated ? allTabs : [];
   const inSettings = activeId === SETTINGS_TAB;
   const { approvals, desktop: driving, actions } = useSafety();
+  const unseen = useUnseen();
   const { density, sendKey } = useSettings();
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const pendingByTab = useDrafts();
@@ -505,6 +508,8 @@ export function ChatPanel() {
           {tabs.map((t) => {
             const on = t.id === activeId;
             const title = tabTitle(t, views[t.id], tools[t.id]);
+            const asking = approvals.some((a) => a.tabId === t.id);
+            const mark = markOf(t, asking, unseen);
             return (
               <div
                 key={t.id}
@@ -578,16 +583,14 @@ export function ChatPanel() {
                     }`}
                   >
                     {/* One mark per tab, the most important one, so a narrow tab keeps room for its name. */}
-                    {approvals.some((a) => a.tabId === t.id) || (!t.busy && heldWaiting(t.lines) > 0) ? (
-                      <span title="Needs your answer" className="flex-none font-semibold text-warn">
-                        !
-                      </span>
+                    {mark === 'asks' ? (
+                      <ChatMark mark="asks" />
                     ) : driving?.tabId === t.id && t.busy ? (
                       <span title="Using your mouse and keyboard" className="animate-blink flex-none text-accent">
                         ⌖
                       </span>
-                    ) : t.busy ? (
-                      <span aria-hidden="true" className="animate-blink size-1.5 flex-none rounded-full bg-accent" />
+                    ) : mark ? (
+                      <ChatMark mark={mark} />
                     ) : shownView(views[t.id]) !== 'chat' ? (
                       <span aria-hidden="true" className="flex flex-none text-accent">
                         {TOOL_ICONS[shownView(views[t.id])]}
