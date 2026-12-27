@@ -172,6 +172,41 @@ export function heldWaiting(lines: Line[]): number {
   return n;
 }
 
+/** A step waiting for the user's yes, as the dock on the command line shows it. */
+export interface HeldStep {
+  n: number;
+  title: string;
+  why: string;
+  command?: string;
+}
+
+/** Reads the gate's held line: "#2 Uninstall Steam · Uninstalls software." and the exact command under it. */
+export function heldStep(line: Line): HeldStep {
+  const [first = '', ...command] = line.text.slice(HELD_PREFIX.length).trim().split('\n');
+  const m = /^#(\d+)\s+([\s\S]*)$/.exec(first);
+  const said = m?.[2] ?? first;
+  const cut = said.lastIndexOf(' · ');
+  const why = cut < 0 ? '' : said.slice(cut + 3).replace("Asked first: it can't simply be undone.", "It can't simply be undone.");
+  return {
+    n: Number(m?.[1] ?? 1),
+    title: cut < 0 ? said : said.slice(0, cut),
+    why,
+    ...(command.length ? { command: command.join('\n') } : {}),
+  };
+}
+
+/** The steps still waiting, oldest first (the lines since the user's last message). */
+export function heldSteps(lines: Line[]): HeldStep[] {
+  const from = lines.findLastIndex((l) => l.kind === 'you');
+  const byNumber = new Map(
+    lines
+      .slice(from + 1)
+      .filter(isHeld)
+      .map((l) => [heldStep(l).n, heldStep(l)]),
+  );
+  return [...byNumber.values()];
+}
+
 const DOING: Record<string, string> = {
   Bash: 'running a command',
   PowerShell: 'running a command',

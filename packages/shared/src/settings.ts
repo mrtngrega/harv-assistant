@@ -197,6 +197,8 @@ export interface HarvSettings {
   desktopControl: boolean;
   /** The monitor Harv works on (Windows device name, e.g. "\\.\DISPLAY2"); '' = the smallest. Others only when the user's message names one. */
   desktopScreen: string;
+  /** Harv may use administrator rights (admin_run, and windows of programs that run as administrator). Per device, Windows only, off by default. */
+  adminRights: boolean;
 }
 
 export const DEFAULT_SETTINGS: HarvSettings = {
@@ -245,6 +247,7 @@ export const DEFAULT_SETTINGS: HarvSettings = {
   deviceName: '',
   desktopControl: false,
   desktopScreen: '',
+  adminRights: false,
 };
 
 export type SettingsClientMessage = { type: 'settings.update'; patch: Partial<HarvSettings> };

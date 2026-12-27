@@ -32,8 +32,9 @@ import {
   READ_TOOLS,
   type Rule,
   SCHEDULER_TOOLS,
+  ADMIN_RUN,
   SHELL_TOOLS,
-  TERMINAL_RUN,
+  shellOf,
   type Verdict,
   matches,
   str,
@@ -194,12 +195,15 @@ export function classify(tool: string, input: Record<string, unknown>, ctx: Clas
   if (SHELL_TOOLS.includes(tool)) {
     const command = str(input, 'command');
     const inProject = ctx.project ?? projectOfCommand(command, ctx.projects ?? []);
-    return classifyCommand(command, str(input, 'description'), {
+    const judged = classifyCommand(command, str(input, 'description'), {
       ...ctx,
       project: inProject,
       attachedRoot: inProject ? undefined : attachedOfCommand(command, ctx.attached ?? []),
-      shell: tool === 'PowerShell' || (tool === TERMINAL_RUN && IS_WINDOWS) ? 'powershell' : 'bash',
+      shell: shellOf(tool),
     });
+    // With administrator rights: reading runs, a normal install runs, anything else asks like `-Verb RunAs` does.
+    if (tool !== ADMIN_RUN || judged.tier === 'blocked' || judged.tier === 'green' || judged.ask || isPlainInstall(command)) return judged;
+    return askFirst('It runs as administrator.', judged.summary, judged.targets);
   }
 
   // Monitor watches a shell command's output lines (or a WebSocket): the command is checked like any other.
@@ -495,7 +499,7 @@ export function scriptsRun(command: string, cwd = WORKSPACE, depth = 0): string[
     if (flag) add(flag[1]);
     // Quoted text is a command only when it reads like one (`'-File "x.ps1"'`, `'bash x.sh'`) or goes to
     // something that runs what it's given (`bash -c "./x.sh"`, `nohup "./x.sh"`). A lone quoted name
-    // is just an argument: a file to copy, move, send, read, pack or hash (the Windows debloat chat,
+    // is just an argument: a file to copy, move, send, read, pack or hash (a real chat,
     // 2026-11-22: `Move-Item "…\cleanup.ps1" …` and a Taildrop send were held for what the script does).
     const runsGiven = INTERPRETERS.test(program) || RUNS_ITS_ARGS.test(program.split(/[\\/]/).pop() ?? '');
     if (depth < 2)
@@ -648,7 +652,7 @@ export function luaVerdict(text: string): Verdict {
 /** Does the command write or download a file of this name (`curl -o x.sh`, `> x.sh`, `tee x.sh`, `-OutFile x.ps1`)? */
 function writtenBy(command: string, name: string): boolean {
   const n = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // ssh's `-o Option=value` isn't an output file (the debloat chat: every scp was sent back as "write it first").
+  // ssh's `-o Option=value` isn't an output file (a real chat: every scp was sent back as "write it first").
   const text = splitCommand(command)
     .map((s) => (runsSsh(s) ? s.replace(/\s-o\s*\S+/g, ' ') : s))
     .join('\n');
@@ -724,6 +728,19 @@ export function asRun(command: string): string {
     if (text !== null) out = out.replace(segment, text);
   }
   return out;
+}
+
+/**
+ * PowerShell without the values a new shortcut gets (`$l.TargetPath = "$env:SystemRoot\…\powershell.exe"`): the
+ * .lnk only points there, nothing in that folder changes (a real chat, 2026-12-24). A property that is
+ * used again later (`Remove-Item $l.TargetPath`) keeps its value.
+ */
+export function withoutShortcutTargets(command: string): string {
+  if (!/\.CreateShortcut\(/i.test(command)) return command;
+  return command.replace(
+    /(\$\w+\.(?:TargetPath|IconLocation|WorkingDirectory))\s*=\s*("(?:[^"`$]|`.|\$env:\w+)*"|'[^']*')(?=\s*(?:[;\r\n}]|$))/gi,
+    (whole, property: string) => (command.toLowerCase().split(property.toLowerCase()).length > 2 ? whole : `${property} = ''`),
+  );
 }
 
 /** One segment as it runs, or null when it runs as written. */
@@ -844,6 +861,9 @@ const writesFile = (command: string) => />/.test(command.replace(/\d?>\s*(&\d|\$
 
 /** A package manager installing (sudo for that runs: "normal installs just run", the user's rule 2026-11-11). */
 const PACKAGE_INSTALL = /^(dnf|yum|apt|apt-get|zypper|pacman|flatpak|snap|rpm-ostree)\s+(-y\s+)?(install|-S\b|in\b)/i;
+
+/** One Windows package install and nothing else (persona rule 17: a normal install is no admin question). */
+const isPlainInstall = (command: string) => /^\s*(winget|choco)(\.exe)?\s+install\s[^;&|\n<>`$(){}]*$/i.test(command.trim());
 
 /** Runs something elevated, unless every elevated part is only a package install. */
 function elevates(text: string): boolean {
@@ -1081,7 +1101,7 @@ function judgeRemote(part: RemotePart, summary: string, ctx: ClassifyContext, lo
   const there: ClassifyContext = { ...ctx, project: undefined, attachedRoot: undefined, shell };
   let v = classifyCommandAsIs(asRun(text), summary, there);
   // Which files exist there is unknown here, so only a secret named outright counts (a search
-  // reaching this PC's secrets says nothing about that computer: the debloat chat's part 1).
+  // reaching this PC's secrets says nothing about that computer: a real chat's part 1).
   if (v.tier === 'blocked' && v.reason === SECRETS_BLOCKED && !mentionsSecret(text, shell === 'powershell'))
     v = verdict('red', 'Runs a command that could change things there.', summary);
   return { part, verdict: v, running: runningText(text, there) };
@@ -1090,7 +1110,7 @@ function judgeRemote(part: RemotePart, summary: string, ctx: ClassifyContext, lo
 export function classifyCommand(command: string, description = '', ctx: ClassifyContext = {}): Verdict {
   const summary = description || command.split(/\r?\n/)[0]!.slice(0, 120);
   // Commands that run on another computer (ssh) are judged apart: their paths are that computer's
-  // (the Windows debloat chat, 2026-11-22: a log read on the notebook was held as a change to this
+  // (a real chat, 2026-11-22: a log read on the notebook was held as a change to this
   // PC's Windows folder). The hard stops count there too.
   const { local, remote } = splitRemote(command);
   const there = remote.map((part) => judgeRemote(part, summary, ctx, local));
@@ -1254,7 +1274,8 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
 
   const paths = pathsInCommand(shell, cwd);
   const settings = loadSettings();
-  const mentions = (test: (p: string) => boolean, pattern: RegExp) => paths.some(test) || pattern.test(command);
+  const mentions = (test: (p: string) => boolean, pattern: RegExp, text = command) =>
+    (text === command ? paths : pathsInCommand(text, cwd)).some(test) || pattern.test(text);
   const protectedDir = settings.protectedPaths.find((dir) => mentions((p) => isInside(p, dir), new RegExp(escapeRegExp(dir), 'i')));
   if (protectedDir)
     return askFirst(
@@ -1262,7 +1283,14 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
       summary,
       paths.filter((p) => !isSystemDir(p)),
     );
-  if (IS_WINDOWS && mentions(isSystemDir, /\b[a-z]:[\\/]windows\b|\/c\/windows\b|%windir%|%systemroot%|\$env:(windir|systemroot)/i)) {
+  if (
+    IS_WINDOWS &&
+    mentions(
+      isSystemDir,
+      /\b[a-z]:[\\/]windows\b|\/c\/windows\b|%windir%|%systemroot%|\$env:(windir|systemroot)/i,
+      withoutShortcutTargets(command),
+    )
+  ) {
     return askFirst('It changes the Windows folder.', summary);
   }
   // Linux guards its own folders (they belong to root), so only sudo could change them.
@@ -1313,10 +1341,16 @@ function classifyCommandAsIs(command: string, description: string, ctx: Classify
   if (changesHarv || ((writesFile(shell) || changingBodies) && (climbs || mentions(isHarvData, HARV_PATH)))) {
     return askFirst(HARV_DATA_REASON, summary);
   }
-  if (
-    (changingOwn || writesFile(shell) || changingBodies) &&
-    mentions((p) => isClaudeHistory(p) && !isClaudeMemory(p), /\.claude[\\/]+projects[\\/]+(?![^\\/\s"']+[\\/]+memory\b)/i)
-  ) {
+  const inHistory = (text?: string) =>
+    mentions((p) => isClaudeHistory(p) && !isClaudeMemory(p), /\.claude[\\/]+projects[\\/]+(?![^\\/\s"']+[\\/]+memory\b)/i, text);
+  // A copy out of the history only reads it: Gmail attachments are saved there (2026-12-27). What the copies' own
+  // text can't show (a `cd`, a variable that holds a history path) still counts: it stays in the rest.
+  const besideCopies = segments.filter((s) => {
+    const to = changesDir ? undefined : copyDestination(s);
+    return to === undefined || inHistory(`to "${to}"`);
+  });
+  const onlyCopies = besideCopies.length < segments.length && !writesFile(shell) && !changingBodies;
+  if ((changingOwn || writesFile(shell) || changingBodies) && inHistory(onlyCopies ? besideCopies.join('\n') : undefined)) {
     return askFirst("It changes Claude Code's session history.", summary);
   }
   if (ctx.project) {

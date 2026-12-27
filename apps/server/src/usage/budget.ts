@@ -104,6 +104,11 @@ export function costGuideText(g: CostGuide): string {
   return [
     'Cost guide, measured on the last two weeks of replies against the meter (an estimate; other use of the plan, like Claude Code sessions, adds to the meter too):',
     `- ${rate}`,
+    ...(g.weight
+      ? [
+          `- Anthropic counts usage at ${pct(g.weight.weight * 100)} of its normal weight until ${when(g.weight.until)}; the numbers here include that. After it the same work costs ${(1 / g.weight.weight).toFixed(0)}x as much of the plan: draw no rules of thumb from readings now.`,
+        ]
+      : []),
     ...(g.perStep.length
       ? [`- Ten steps of work (a step = one round of tool calls): ${g.perStep.slice(0, 6).map(tenSteps).join('; ')}.`]
       : []),

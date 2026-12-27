@@ -194,7 +194,7 @@ export async function askedOutright(message: string, action: string, harvSaid?: 
 
 /**
  * The job covers its steps (auto mode), on this computer and the user's own other ones. Grew from the
- * own-computer rule (2026-11-22, the Windows debloat chat needed nine yeses: "you do it, you have full access").
+ * own-computer rule (2026-11-22, a real chat needed nine yeses: "you do it, you have full access").
  */
 const TASK_PROMPT = `Harv, a personal assistant that works like Claude Code in auto mode, is about to take a step that can't simply be undone. Decide whether the job the user asked for in their recent messages covers this step. The user's request for a job is the yes for the steps that job plainly needs, done the way a capable helper would do them. Covered, for example: stopping or restarting the programs, emulators, servers, scripts and test runs the job uses (Harv's own or the project's); installing what the job needs; changing the settings, services or registry keys the job is about; committing and pushing the work of a project; rebooting the device being worked on when the job calls for it; cleaning up the job's own temporary files; on the user's other computers the same (e.g. "clean up the Windows from bloatware" covers removing those apps, turning off ads, telemetry and tips, a restore point). If Harv's last message offered exactly this step and the user agreed ("yes", "jo", "do it", "do everything, don't ask"), it is covered.
 Access the user gave in these messages, however they put it ("you can do anything", "do what you need, don't stop", "you have full access"), covers the steps that serve the job, also ones they didn't name. It never covers what is beyond the job, or what they said no to or wanted kept.

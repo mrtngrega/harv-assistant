@@ -31,7 +31,7 @@ import { buildContent, cleanAttachments, deleteAttachments } from './attachments
 import { sideQuestion } from './btw.ts';
 import { runAlone } from './aloneRun.ts';
 import { earlierAnswers, ownSessionPrompt, saysQuiet } from './ownSession.ts';
-import { asksForSkill, commandName, hiddenReason } from './commands.ts';
+import { asksFresh, cannotRun, asksForSkill, commandName, hiddenReason } from './commands.ts';
 import { skillNote } from './skillMap.ts';
 import { isInstalledSkill } from './ownSkills.ts';
 import { recall } from './memory.ts';
@@ -43,6 +43,7 @@ import {
   type ImageTools,
   type ScheduleTools,
   type TerminalTools,
+  harvServer,
 } from './chatTools.ts';
 import type { ChatSnapshot, ProjectServerMessage, RouteSource } from '@harv/shared';
 import { refreshCodeMap } from './codeMap.ts';
@@ -141,6 +142,14 @@ const BYE_NOTE =
   '[The user is signing off. Wrap up before you say bye (persona rules 13 and 14): save anything worth keeping to memory, then run the learn-from-session skill (the Skill tool) and end with a short list of what you learned and where you put it. In a project chat, also make sure the work is committed and pushed. If the session had nothing worth learning, say so in one line.]\n\n';
 
 /**
+ * In front of every message the user sends. Measured 2026-12-27 over 92 turns: 34 first tool calls came back because
+ * Harv had said nothing yet (sayFirst.ts), 27 answers because they rested on search results only (persona rule 7).
+ * Each cost a step or a whole second answer; the rules in the prompt are far away by then.
+ */
+export const HABITS_NOTE =
+  '[Before your first tool call, write one short line on what you will do. A looked-up answer rests on pages you opened, not on search results.]\n\n';
+
+/**
  * Owns one ChatSession per open tab, derives Harv's overall status, and records
  * every finished line in the history database so chats survive restarts.
  */
@@ -175,6 +184,8 @@ export class ChatManager {
   private limited = new Set<string>();
   /** Tabs running /fresh, with the summary their turn writes: when it ends, the next message starts a new session from it. */
   private freshening = new Map<string, string[]>();
+  /** A command Harv was asked to run (run_command), by tab: it starts when his reply ends. */
+  private nextCommand = new Map<string, string>();
   /** Tabs running /clear: when it succeeds, their log empties too. */
   private clearing = new Set<string>();
   /** Resolvers waiting for a tab's turn to finish. */
@@ -488,8 +499,12 @@ export class ChatManager {
       }
       for (const resolve of this.waiters.get(msg.tabId) ?? []) resolve();
       this.waiters.delete(msg.tabId);
+      const command = this.nextCommand.get(msg.tabId);
+      this.nextCommand.delete(msg.tabId);
+      // The command first: a message queued meanwhile runs when its turn ends.
+      if (command && msg.ok && !msg.stopped) setTimeout(() => void this.runPlanned(msg.tabId, command), 0);
       // Whatever ended the turn (done, error or Stop), the next queued message runs.
-      if (this.followUps.get(msg.tabId)?.length) setTimeout(() => void this.nextFollowUp(msg.tabId), 0);
+      else if (this.followUps.get(msg.tabId)?.length) setTimeout(() => void this.nextFollowUp(msg.tabId), 0);
     }
   };
 
@@ -631,6 +646,9 @@ export class ChatManager {
     return session;
   }
 
+  /** STOP was pressed: the chat's Claude Code view stops too when it is on the desktop. */
+  stopView?: (tabId: string) => void;
+
   /** What a chat's session runs with besides the store and the gate: its project and Harv's tools. /btw uses the same, so its prompt is cached. */
   private chatMode(tabId: string) {
     return {
@@ -648,6 +666,7 @@ export class ChatManager {
             ? 'Done: this chat is on AUTO again from the next message.'
             : `Done: this chat runs on ${model}·${effort} from the next message, until the user picks AUTO again.`;
         },
+        command: (tab: string, command: string) => this.planCommand(tab, command.trim()),
         demo: (tab: string) => {
           this.emit({ type: 'presence.demo', tabId: tab });
           return 'The demo plays in this chat in a few seconds and takes about 25 s. It shows only in the chat on screen, in a wide enough window, never on the phone; with motion off it steps through still pictures.';
@@ -666,6 +685,24 @@ export class ChatManager {
       atLimit: () => !!stopNote(this.meter.sessionMeter()),
       sentBack: (answer: string) => this.sessions.get(tabId)?.dropAnswer(answer),
     };
+  }
+
+  /** Harv's own tools for this chat's Claude Code view (viewTools.ts). */
+  viewServer(tabId: string, without: ReadonlySet<string>) {
+    const m = this.chatMode(tabId);
+    return harvServer(
+      this.store,
+      tabId,
+      (req, signal) => this.delegate(tabId, req, signal),
+      m.projects,
+      m.schedules,
+      m.terminal,
+      m.images,
+      m.browser,
+      m.models,
+      undefined,
+      { without, drive: (input, signal, format) => this.gate.viewDrive(tabId, input, signal, format) },
+    );
   }
 
   /** The notes after a tool call: a mid-reply step-up (once), then the plan meter's. */
@@ -787,7 +824,7 @@ export class ChatManager {
       this.enqueue({ tabId, kind: 'send', message, choice, effort, files });
       return this.refuse(tabId, `Claude Pro limit reached, so this is queued. Harv sends it ${this.resetText()}.`);
     }
-    if (/^\/fresh\s*$/i.test(message.trim()) && !files.length) {
+    if ((/^\/fresh\s*$/i.test(message.trim()) || asksFresh(message)) && !files.length) {
       await this.fresh(tabId);
       return;
     }
@@ -892,6 +929,27 @@ export class ChatManager {
     if (hiddenReason(name)) return true;
     const list = this.commands.get(tabId) ?? this.catalog?.commands ?? [];
     return list.some((c) => c.name === name);
+  }
+
+  /** run_command: the user asked Harv for one of the chat's commands (their report note, 2026-12-27). */
+  private planCommand(tabId: string, command: string): { text: string; ok: boolean } {
+    if (!this.gate.askedByUser(tabId)) return { ok: false, text: 'Only when the user asks for it themself in this chat: nothing runs.' };
+    const why =
+      cannotRun(command, (n) => this.isCommand(tabId, n)) ??
+      (isIncognito(tabId) && /^\/fresh\b/i.test(command) ? 'An incognito chat saves nothing, so there is no /fresh here.' : undefined);
+    if (why) return { ok: false, text: why };
+    this.nextCommand.set(tabId, command);
+    return {
+      ok: true,
+      text: `${command.split(/\s/)[0]} runs by itself as soon as this reply ends. End it now with one short line; do nothing of the command's own work.`,
+    };
+  }
+
+  private async runPlanned(tabId: string, command: string) {
+    if (!this.store.exists(tabId)) return;
+    this.notice(tabId, `Harv runs ${command.slice(0, 80)}`);
+    const last = this.lastPick(tabId);
+    await this.begin(tabId, command, last.model, last.effort, [], false);
   }
 
   /**
@@ -1321,6 +1379,9 @@ export class ChatManager {
       const note = `[This reply runs on ${model}·${effort}, picked by ${pickedBy(decision.source)}: ${decision.reason}.]\n\n`;
       content = typeof content === 'string' ? note + content : [{ type: 'text', text: note }, ...content];
     }
+    // The two habits Harv's own checks had to send back most, said before instead of after (HABITS_NOTE).
+    if (!raw && this.gate.sayFirst && this.gate.askedByUser(tabId))
+      content = typeof content === 'string' ? HABITS_NOTE + content : [{ type: 'text', text: HABITS_NOTE }, ...content];
     // AUTO's own picks may step up if the reply struggles; the user's picks and /opus-style overrides never change.
     this.stepping.set(tabId, { auto: auto && decision.source !== 'override', steps: 0, pick: { model, effort } });
     this.emit({ type: 'chat.started', tabId, model: this.modelName(model), effort, auto, reason: decision.reason });
@@ -1360,6 +1421,7 @@ export class ChatManager {
   }
 
   async stop(tabId: string): Promise<void> {
+    this.stopView?.(tabId);
     // Pressed while AUTO is still picking the model: the turn is dropped once it's picked.
     if (this.routing.has(tabId)) this.stopped.add(tabId);
     const dropped = this.dequeueTab(tabId);

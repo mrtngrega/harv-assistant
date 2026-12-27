@@ -35,6 +35,7 @@ import { cleanPath } from './tools/files.ts';
 import { TerminalManager } from './tools/terminal.ts';
 import { asksOnScreen, ClaudeCode } from './agent/claudeCode.ts';
 import { claudeCodeBrief } from './agent/options.ts';
+import { ViewTools } from './agent/viewTools.ts';
 import { startWatchdog } from './watchdog/monitor.ts';
 import { sweepClips } from './voice/clips.ts';
 import { GpuBusy } from './voice/gpuBusy.ts';
@@ -216,11 +217,29 @@ const chatFolder = (tabId: string) => {
   return project && existsSync(project.path) ? project.path : workDir();
 };
 // A chat's Claude Code view: the user's own Claude Code in a pseudo-terminal (docs/PLAN.md §6ah).
-const claudeCode = new ClaudeCode({
+const claudeCode: ClaudeCode = new ClaudeCode({
   folder: (tabId) => chatFolder(tabId) || WORKSPACE,
-  brief: (tabId) => claudeCodeBrief({ store, tabId, project: store.projectOf(tabId) ?? undefined }),
+  brief: (tabId) =>
+    claudeCodeBrief({
+      store,
+      tabId,
+      project: store.projectOf(tabId) ?? undefined,
+      desktop: chats.desktop?.(),
+      desktopArea: chats.desktopArea?.(),
+    }),
   accent: () => loadSettings().accent,
+  tools: (tabId) => viewTools.connection(tabId),
 });
+// Harv's own tools in that view, over a local connection only it has the token for.
+const viewTools: ViewTools = new ViewTools((tabId, without) => chats.viewServer(tabId, without), {
+  server: () => chats.desktop?.(),
+  step: async (tabId, step) => {
+    if (step) return gate.viewDesktop(tabId, step.tool, step.input, claudeCode.lastAsk(tabId));
+    gate.viewDesktopDone(tabId);
+    return {};
+  },
+});
+viewTools.routes(app);
 // Each chat's terminal (its view menu); saved in ~/.harv/terminals across restarts.
 const terminals = new TerminalManager(
   {
@@ -265,7 +284,11 @@ const scheduler = new Scheduler(
   loadSettings().deviceName || hostname(),
 );
 chats.schedules = scheduler;
-chats.onDeleted = (tabId) => actions.forgetChat(tabId);
+chats.onDeleted = (tabId) => {
+  actions.forgetChat(tabId);
+  terminals.close(claudeTerminalId(tabId));
+  claudeCode.forget(tabId);
+};
 // Harv's terminal_run / terminal_read: the chat's own terminal, shown in the dashboard while Harv uses it.
 // Harv's generate_image: pictures from the Gemini website on Harv's own Chrome profile (docs/PLAN.md §6w).
 mark('tools');
@@ -279,7 +302,12 @@ const windowsMcp = new WindowsMcp(onDesktopStatus);
 chats.desktop = () => windowsMcp.server();
 chats.desktopArea = () => windowsMcp.area();
 onSettingsChange((before, after) => {
-  if (before.desktopControl !== after.desktopControl || before.desktopScreen !== after.desktopScreen) chats.reloadSessions();
+  if (
+    before.desktopControl !== after.desktopControl ||
+    before.desktopScreen !== after.desktopScreen ||
+    before.adminRights !== after.adminRights
+  )
+    chats.reloadSessions();
 });
 // A rule Harv added on the user's word (safety/gate.ts allow) shows in Settings › Safety at once.
 onSettingsChange((before, after) => {
@@ -410,7 +438,20 @@ chats.terminal = {
     return [said && `Said there:\n${said}`, screen ? `Its screen now:\n${screen}` : 'It is not running now.'].filter(Boolean).join('\n\n');
   },
 };
+// STOP on the pill while the view is on the desktop: Esc there, like the user pressing it.
+chats.stopView = (tabId) => {
+  if (gate.viewDesktopDone(tabId) && terminals.running(claudeTerminalId(tabId))) terminals.input(claudeTerminalId(tabId), '\x1b');
+};
 chats.claudeNews = (tabId) => claudeCode.news(tabId);
+// Work in a Claude Code view uses the plan too: the meter looks as often as during a reply.
+let viewWroteAt = Date.now();
+setInterval(() => {
+  const open = store.openChats().filter((c) => terminals.running(claudeTerminalId(c.id)));
+  const at = Math.max(0, ...open.map((c) => claudeCode.wroteAt(c.id)));
+  if (at <= viewWroteAt) return;
+  viewWroteAt = at;
+  meter.usedElsewhere();
+}, 10_000).unref();
 // "Reopen tabs" off: Harv starts with no tabs (the chats stay in history).
 if (!loadSettings().restoreTabs) {
   for (const c of store.openChats()) store.setOpen(c.id, false);
@@ -420,6 +461,7 @@ if (!loadSettings().restoreTabs) {
 {
   const live = new Set([...store.openChats().map((c) => c.id), ...loadUi().blanks].flatMap((id) => [terminalId(id), claudeTerminalId(id)]));
   terminals.prune((id) => live.has(id));
+  claudeCode.sweep((id) => live.has(claudeTerminalId(id)) || store.transcript(id, 1) !== null);
 }
 
 // The HTTP routes and the dashboard's WebSocket (moved out of this file, 2026-11-15; audit part 3, item 5).

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 
-// Commands Harv runs on the user's own other computers (the Windows debloat chat, 2026-11-22):
+// Commands Harv runs on the user's own other computers (a real chat, 2026-11-22):
 // every case here is a real command from that chat, with the names and addresses swapped.
 const onWindows = process.platform === 'win32';
 const windowsIt = it.runIf(onWindows);

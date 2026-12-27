@@ -15,7 +15,7 @@ summary: one plain sentence (under 160 characters) on what this whole chat is ab
 
 /** The skill part of the prompt: Harv loads the named skill before he starts (agent/skillMap.ts). */
 export const skillPrompt = (skills: SkillUse[]) =>
-  `skill: the one skill below whose use clearly fits what the new message asks for, else "none". Pick one only when the message itself is that kind of task (a quick fact, small talk, a yes/no or a short follow-up is "none"); several fit: the most specific.
+  `skill: the one skill below whose use clearly fits what the new message asks for, else "none". Pick one only when the message itself is that kind of task (a quick fact, small talk, a yes/no or a short follow-up is "none", except for a skill whose line starts with "Always"); several fit: the most specific.
 Skills:
 ${classifierList(skills)}`;
 

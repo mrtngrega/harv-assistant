@@ -101,6 +101,16 @@ async function connect(port, { width = 1500, height = 900, app = false, onClose 
   await send('Page.enable');
   if (!app) await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
 
+  if (app) {
+    // A minimized window squashes its page to a strip: a click by position or order lands on the wrong button
+    // (2026-12-23: it could have been a chat's delete button). Refused, since a written warning didn't hold.
+    const { result } = await send('Runtime.evaluate', { expression: 'innerWidth', returnByValue: true });
+    if (result.value < 320) {
+      ws.close();
+      throw new Error(`The app window is minimized (page ${result.value} px wide): restore it, or use launch() for a browser of its own.`);
+    }
+  }
+
   const api = {
     /** The raw DevTools socket, for scripts that listen to events (Fetch, Network). */
     ws,

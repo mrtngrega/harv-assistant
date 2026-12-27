@@ -249,6 +249,11 @@ export class Voice {
     return child;
   }
 
+  /** Something else of Harv's needs the graphics card (a picture): the idle helper quits; one that is hearing stays. */
+  letGo(): void {
+    if (!this.waiting.size && this.running?.device === 'cuda') this.stop();
+  }
+
   /** Quits the helper: the graphics card's memory is free again. */
   stop(): void {
     if (this.idle) clearTimeout(this.idle);

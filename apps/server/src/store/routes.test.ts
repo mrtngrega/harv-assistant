@@ -92,4 +92,25 @@ describe('the cost guide', () => {
     expect(g.sessionPerUsd).toBeUndefined();
     expect(g.perReply).toEqual([]);
   });
+
+  it('leaves the holiday readings (usage at half weight) out of the rate, and halves it while they last', () => {
+    vi.useFakeTimers();
+    const s = store();
+    const window = (start: number, moved: number, usd: number) => {
+      s.logMeter([session(20, start + 5 * H)], start);
+      for (let i = 0; i < 4; i++) reply(s, start + (i + 1) * 10 * 60_000, usd / 4);
+      s.logMeter([session(20 + moved, start + 5 * H)], start + H);
+    };
+    const at = (t: string) => Date.parse(t);
+    window(at('2026-12-19T10:00:00Z'), 10, 2);
+    window(at('2026-12-20T10:00:00Z'), 10, 2);
+    for (const day of ['24', '26', '28', '30']) window(at(`2026-12-${day}T10:00:00Z`), 5, 2);
+    const during = s.costGuide(at('2026-12-30T20:00:00Z'));
+    expect(during.sessionPerUsd).toBeCloseTo(2.5);
+    expect(during.weight).toEqual({ weight: 0.5, until: at('2027-01-04T00:00:00Z') });
+    // Two weeks on, the normal readings from before the holidays still give the rate.
+    const after = s.costGuide(at('2027-01-04T10:00:00Z'));
+    expect(after.sessionPerUsd).toBeCloseTo(5);
+    expect(after.weight).toBeUndefined();
+  });
 });

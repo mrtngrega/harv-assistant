@@ -387,6 +387,22 @@ describe('shell commands', () => {
     expect(ps("Start-Process 'C:\\Windows\\System32\\cmd.exe' -ArgumentList '/c','del','C:\\Windows\\a.txt'").tier).toBe('red');
   });
 
+  // A real chat, 2026-12-24: Start menu shortcuts that run PowerShell were held as "changes the Windows folder".
+  windowsIt('a shortcut that points at a program in the Windows folder changes nothing there', () => {
+    const shortcut = (target: string, more = '') =>
+      ps(
+        `$w = New-Object -ComObject WScript.Shell; $l = $w.CreateShortcut("C:\\Apps\\a.lnk"); $l.TargetPath = ${target}; $l.WindowStyle = 7; $l.Save()${more}`,
+      ).ask ?? '';
+    expect(shortcut('"$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"')).not.toMatch(/Windows folder/);
+    expect(shortcut("'C:\\Windows\\System32\\notepad.exe'", "; $l.IconLocation = 'C:\\Windows\\System32\\shell32.dll,3'")).not.toMatch(
+      /Windows folder/,
+    );
+    // Something that does change it, beside the shortcut or through its value.
+    expect(shortcut("'C:\\Windows\\System32\\notepad.exe'", '; Remove-Item C:\\Windows\\a.txt')).toMatch(/Windows folder/);
+    expect(shortcut("'C:\\Windows\\System32\\notepad.exe'", '; Remove-Item $l.TargetPath')).toMatch(/Windows folder/);
+    expect(ps("$w.CreateShortcut('C:\\Windows\\a.lnk').Save()").ask ?? '').toMatch(/Windows folder/);
+  });
+
   it.each([
     'Start-Process format -ArgumentList D:',
     "Start-Process -FilePath 'format.com' -ArgumentList 'D:' -Wait",
@@ -676,6 +692,26 @@ describe('credentials stay blocked (the user’s wish)', () => {
       /Harv's own data/,
     );
     expect(ask(String.raw`python -c "exec(open('x').read())" C:\Users\me\.claude\projects\C--x\abc.jsonl`)).toMatch(/session history/);
+  });
+
+  it('lets a file be copied out of the session history (a Gmail attachment, 2026-12-27), never into it', () => {
+    const reason = (command: string, tool = 'Bash') => classify(tool, { command }).reason;
+    const blob = '~/.claude/projects/C--x/abc/tool-results/blob.pdf';
+    const ps = String.raw`$d="C:\Users\me\print"; New-Item -ItemType Directory -Force $d | Out-Null; Copy-Item "C:\Users\me\.claude\projects\C--x\abc\tool-results\blob.pdf" "$d\label.pdf"`;
+    expect(reason(ps, 'PowerShell')).not.toMatch(/session history/);
+    expect(reason(`mkdir -p /tmp/p && cp ${blob} /tmp/p/label.pdf`)).not.toMatch(/session history/);
+    for (const c of [
+      `cp /tmp/x.jsonl ~/.claude/projects/C--x/abc.jsonl`,
+      `cp ${blob} ~/.claude/projects/C--x/other.pdf`,
+      `cp ${blob} /tmp/l.pdf && rm ${blob}`,
+      `mv ${blob} /tmp/l.pdf`,
+      `cp ${blob} /tmp/l.pdf > ~/.claude/projects/C--x/abc.jsonl`,
+      `cd ~/.claude/projects/C--x && cp /tmp/x.jsonl abc.jsonl`,
+    ])
+      expect(reason(c), c).toMatch(/session history/);
+    expect(reason(String.raw`$d="C:\Users\me\.claude\projects\C--x"; Copy-Item C:\t\x.jsonl "$d\abc.jsonl"`, 'PowerShell')).toMatch(
+      /session history/,
+    );
   });
 
   // A real chat: python heredocs that only read session logs were held twice.

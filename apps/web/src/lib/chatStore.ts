@@ -1,3 +1,4 @@
+import type { HeldStep } from './turns.ts';
 import type {
   BackgroundTask,
   Attachment,
@@ -811,14 +812,22 @@ export const chat = {
   },
 
   /**
-   * The Yes / No buttons under held steps (the user's report note, 2026-11-18): sends "yes" or "no" as
-   * the user's message, flagged so the gate takes it as that answer to every step waiting. Shown only
-   * while Harv isn't replying, so it always starts the next turn.
+   * The Yes and No of each held step (HeldDock): sends the answer as the user's message, flagged so the gate takes
+   * it as it is, a yes to the steps in `yes` and a no to the rest. Shown only while Harv isn't replying, so it
+   * always starts the next turn.
    */
-  answerHeld(tabId: string, answer: 'yes' | 'no') {
+  answerHeld(tabId: string, steps: HeldStep[], yes: ReadonlySet<number>) {
+    const answer = yes.size ? 'yes' : 'no';
+    const mixed = yes.size > 0 && yes.size < steps.length;
+    const names = (on: boolean) =>
+      steps
+        .filter((s) => yes.has(s.n) === on)
+        .map((s) => s.title)
+        .join('; ');
+    const text = mixed ? `Yes: ${names(true)}\nNo: ${names(false)}` : answer;
     const { model, effort } = store.get();
-    updateTab(tabId, (t) => ({ ...t, stored: true, lines: [...t.lines, line('you', answer)] }));
-    chat.dispatch(tabId, { type: 'chat.send', tabId, text: answer, model, effort, answer });
+    updateTab(tabId, (t) => ({ ...t, stored: true, lines: [...t.lines, line('you', text)] }));
+    chat.dispatch(tabId, { type: 'chat.send', tabId, text, model, effort, answer, ...(mixed ? { answerItems: [...yes] } : {}) });
   },
 
   /** Runs the tab's last message again one step up the model·effort ladder. */

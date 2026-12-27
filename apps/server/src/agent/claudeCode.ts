@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { BILLED_ENV } from '../env.ts';
@@ -19,6 +19,8 @@ const DIR = join(HARV_HOME, 'claude-code');
 const PROJECTS = join(homedir(), '.claude', 'projects');
 export const THEME = 'harv';
 const SESSION_HOOK = join(HARV_REPO, 'scripts', 'claude-session.mjs').replaceAll('\\', '/');
+
+const DESKTOP_HOOK = join(HARV_REPO, 'scripts', 'claude-desktop.mjs').replaceAll('\\', '/');
 
 /** Names of the shell Harv was started from (a Claude Code dev session restarts him): this one is its own session. */
 const SESSION_ENV =
@@ -154,6 +156,8 @@ export class ClaudeCode {
   private saved: Record<string, Saved>;
   /** The words a new session starts with (Harv passed the user's task along). */
   private first = new Map<string, string>();
+  /** Where each chat's conversation is kept, looked up once (wroteAt asks every few seconds). */
+  private seen = new Map<string, { session: string; path: string }>();
 
   constructor(
     private hooks: {
@@ -161,6 +165,8 @@ export class ClaudeCode {
       folder: (tabId: string) => string;
       brief: (tabId: string) => string;
       accent: () => string;
+      /** Harv's own tools for it (viewTools.ts): the MCP server to connect to, and the ones that need no question. */
+      tools?: (tabId: string) => { config: object; allow: string[]; desktop?: boolean };
     },
     private dir = DIR,
     private projects = PROJECTS,
@@ -176,6 +182,26 @@ export class ClaudeCode {
   private save(): void {
     mkdirSync(this.dir, { recursive: true });
     writeFileSync(join(this.dir, 'sessions.json'), JSON.stringify(this.saved, null, 2));
+  }
+
+  /**
+   * The chat was deleted: its brief (it holds the chat so far), its connection and its session note go too. The
+   * conversation itself is Claude Code's own and stays with the user's other sessions.
+   */
+  forget(tabId: string): void {
+    for (const end of ['.md', '.mcp.json', '.session']) rmSync(join(this.dir, `${tabId}${end}`), { force: true });
+    this.first.delete(tabId);
+    this.seen.delete(tabId);
+    if (!this.saved[tabId]) return;
+    delete this.saved[tabId];
+    this.save();
+  }
+
+  /** At start: the files of chats that are gone (deleted before 2026-12-25, or while Harv was off). */
+  sweep(exists: (tabId: string) => boolean): void {
+    if (!existsSync(this.dir)) return;
+    const files = readdirSync(this.dir).flatMap((f) => /^([0-9a-f-]{36})\.(md|mcp\.json|session)$/.exec(f)?.[1] ?? []);
+    for (const id of new Set([...files, ...Object.keys(this.saved)])) if (!exists(id)) this.forget(id);
   }
 
   /** The session's transcript, once Claude Code has written one. */
@@ -229,7 +255,12 @@ export class ClaudeCode {
     const themes = join(homedir(), '.claude', 'themes');
     mkdirSync(themes, { recursive: true });
     writeFileSync(join(themes, `${THEME}.json`), themeFile(this.hooks.accent()));
+    const tools = this.hooks.tools?.(tabId);
+    const mcp = join(this.dir, `${tabId}.mcp.json`);
+    if (tools) writeFileSync(mcp, JSON.stringify(tools.config), { mode: 0o600 });
+    const desktopHook = `node "${DESKTOP_HOOK}" "${mcp.replaceAll('\\', '/')}"`;
     const settings = {
+      ...(tools ? { permissions: { allow: tools.allow } } : {}),
       theme: `custom:${THEME}`,
       spinnerTipsEnabled: false,
       statusLine: {
@@ -237,7 +268,16 @@ export class ClaudeCode {
         command: `node "${join(HARV_REPO, 'scripts', 'statusline.mjs').replaceAll('\\', '/')}"`,
         refreshInterval: 60,
       },
-      hooks: { SessionStart: [{ hooks: [{ type: 'command', command: `node "${SESSION_HOOK}" "${this.noteOf(tabId)}"` }] }] },
+      hooks: {
+        SessionStart: [{ hooks: [{ type: 'command', command: `node "${SESSION_HOOK}" "${this.noteOf(tabId)}"` }] }],
+        // Harv's pill, STOP and monitor for desktop steps there (the gate's viewDesktop).
+        ...(tools?.desktop
+          ? {
+              PreToolUse: [{ matcher: 'mcp__desktop__.*', hooks: [{ type: 'command', command: desktopHook }] }],
+              Stop: [{ hooks: [{ type: 'command', command: desktopHook }] }],
+            }
+          : {}),
+      },
     };
     const task = this.first.get(tabId);
     this.first.delete(tabId);
@@ -248,9 +288,22 @@ export class ClaudeCode {
       args: [
         ...(resume ? ['--resume', now.session] : ['--session-id', now.session]),
         ...['--append-system-prompt-file', brief, '--settings', JSON.stringify(settings)],
+        ...(tools ? ['--mcp-config', mcp] : []),
         ...(task ? ['--', task] : []),
       ],
     };
+  }
+
+  /** When this chat's Claude Code last wrote to its conversation (epoch ms), 0 when it never did. */
+  wroteAt(tabId: string): number {
+    const s = this.saved[tabId] && this.current(tabId);
+    if (!s) return 0;
+    if (this.seen.get(tabId)?.session !== s.session) {
+      const path = this.transcript(s.session);
+      if (!path) return 0;
+      this.seen.set(tabId, { session: s.session, path });
+    }
+    return statSync(this.seen.get(tabId)!.path, { throwIfNoEntry: false })?.mtimeMs ?? 0;
   }
 
   /** Everything said in this chat's Claude Code, newest kept (claude_code_read). */
@@ -258,6 +311,13 @@ export class ClaudeCode {
     const s = this.current(tabId);
     const path = s && this.transcript(s.session);
     return path ? talkText(talkIn(readFileSync(path, 'utf8')), 8000) : '';
+  }
+
+  /** The user's last message there. */
+  lastAsk(tabId: string): Talk | undefined {
+    const s = this.current(tabId);
+    const path = s && this.transcript(s.session);
+    return path ? talkIn(readFileSync(path, 'utf8')).findLast((t) => t.who === 'user') : undefined;
   }
 
   /** Claude Code is between turns: its last entry ends a reply (or nothing was said yet). */

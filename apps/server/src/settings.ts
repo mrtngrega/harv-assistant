@@ -126,6 +126,7 @@ export function cleanSettings(raw: Raw, base: HarvSettings = DEFAULT_SETTINGS): 
     memoryExtract: bool(raw.memoryExtract, base.memoryExtract),
     memoryTidy: bool(raw.memoryTidy, base.memoryTidy),
     desktopControl: bool(raw.desktopControl, base.desktopControl),
+    adminRights: bool(raw.adminRights, base.adminRights),
     desktopScreen:
       typeof raw.desktopScreen === 'string' && /^(\\\\\.\\DISPLAY\d{1,2})?$/.test(raw.desktopScreen)
         ? raw.desktopScreen

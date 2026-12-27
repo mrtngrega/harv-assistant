@@ -1,5 +1,5 @@
 import { execSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -128,6 +128,51 @@ describe('another conversation on its screen (/clear, /resume)', () => {
     // Not a session's name: nothing changes.
     execSync(command, { input: JSON.stringify({ session_id: '../../x' }) });
     expect(make().launch('a').args.slice(0, 2)).toEqual(['--resume', 'second-1']);
+  });
+});
+
+describe('what it adds to the plan meter and gets from Harv', () => {
+  it("says when a chat last worked there, and starts with Harv's tools", () => {
+    const dir = join(home, 'cc3');
+    const projects = join(home, 'projects3');
+    const tools = () => ({ config: { mcpServers: { harv: { type: 'http' } } }, allow: ['mcp__harv__plan_usage'] });
+    const cc = new ClaudeCode({ folder: () => home, brief: () => '', accent: () => '#a8c8e8', tools }, dir, projects, () => 'claude');
+    expect(cc.wroteAt('a')).toBe(0);
+    const { args } = cc.launch('a');
+    expect(cc.wroteAt('a')).toBe(0);
+    const file = join(projects, 'p', `${args[1]}.jsonl`);
+    mkdirSync(join(projects, 'p'), { recursive: true });
+    writeFileSync(file, '{}\n');
+    utimesSync(file, 1_000, 1_000);
+    expect(cc.wroteAt('a')).toBe(1_000_000);
+    utimesSync(file, 2_000, 2_000);
+    expect(cc.wroteAt('a')).toBe(2_000_000);
+    expect(JSON.parse(readFileSync(args[args.indexOf('--mcp-config') + 1]!, 'utf8'))).toEqual(tools().config);
+    expect(JSON.parse(args[args.indexOf('--settings') + 1]!).permissions).toEqual({ allow: ['mcp__harv__plan_usage'] });
+  });
+});
+
+describe('a deleted chat', () => {
+  it('leaves none of its files, and other chats keep theirs', () => {
+    const dir = join(home, 'cc4');
+    const [gone, kept, older] = ['a', 'b', 'c'].map((x) => `${x.repeat(8)}-0000-4000-8000-${'0'.repeat(12)}`) as [string, string, string];
+    const tools = () => ({ config: {}, allow: [] });
+    const make = () =>
+      new ClaudeCode(
+        { folder: () => home, brief: () => 'the chat so far', accent: () => '#fff', tools },
+        dir,
+        join(home, 'p4'),
+        () => 'claude',
+      );
+    const cc = make();
+    for (const id of [gone, kept, older]) cc.launch(id);
+    writeFileSync(join(dir, `${gone}.session`), 'x');
+    cc.forget(gone);
+    expect(readdirSync(dir).filter((f) => f.startsWith(gone))).toEqual([]);
+    // Deleted while Harv was off: gone at the next start.
+    make().sweep((id) => id === kept);
+    expect(readdirSync(dir).sort()).toEqual([`${kept}.mcp.json`, `${kept}.md`, 'sessions.json'].sort());
+    expect(Object.keys(JSON.parse(readFileSync(join(dir, 'sessions.json'), 'utf8')))).toEqual([kept]);
   });
 });
 

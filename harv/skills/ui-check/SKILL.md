@@ -33,6 +33,8 @@ For every screen in scope, look at each of these, and **look** at every screensh
 
 **Done when** every screen in scope has been seen at every size and state above that applies, and each finding has been reproduced a second time (a finding you saw once is a guess).
 
+Something new that somebody will use also gets the `stranger-test`: whether it explains itself is not something its maker can check.
+
 ## 3. Report or fix
 
 - A finding is: what's wrong, where (screen, size, state), how to reproduce it, a screenshot, and how bad (broken / annoying / cosmetic).

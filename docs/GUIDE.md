@@ -56,7 +56,7 @@ Harv keeps plain Markdown notes about you in `%USERPROFILE%\.harv\memory`. A few
 
 - **start**: at the beginning of a work session: Harv reads the project's docs and memory, checks git and your usage, and says where things stand and what's next.
 - **bye**: at the end: checks, docs, commit and push, memory, lessons learned; ends with the phrase to resume.
-- **/fresh**: the same save, then a fresh session in the same tab, when a chat has grown long (long chats cost more of your plan).
+- **/fresh**: the same save, then a fresh session in the same tab, when a chat has grown long (long chats cost more of your plan). You can also just ask for it: "do the fresh routine".
 
 ## Commands
 
@@ -106,7 +106,8 @@ New skills: ask Harv ("find a skill for…"); he reviews one before anything is 
 ## The extras
 
 - **Voice:** the mic beside ATTACH fills the line; hold **Ctrl+Alt+Space** anywhere to talk and send on release. Replies to spoken messages are read aloud (English). You can talk while he works: it joins the running reply.
-- **Desktop control:** Harv clicks and types in your other apps on one monitor (Settings › Works on). A pill at the top of the screen shows what he's doing, with **STOP**; a soft glow marks the monitor. It's off until you switch it on. Harv's face while he works can be switched off in Settings › Appearance.
+- **Desktop control:** Harv clicks and types in your other apps on one monitor (Settings › Works on). A pill at the top of the screen shows what he's doing, with **STOP**; a soft glow marks the monitor. It's off until you switch it on. Harv's face while he works can be switched off in Settings › Appearance. With two monitors, every app he opens or needs moves to his by itself.
+- **Administrator rights** (off by default): Harv runs commands as administrator and works in windows like Disk Management. He uses the rights only for the step that needs them, and a change you did not ask for still waits for your yes.
 - **Pictures:** "make me a picture of…" goes through the free Gemini website; pictures land in `.harv\workspace\images`.
 - **Google apps:** with the claude.ai connectors on, Harv reads and drafts mail, events and documents; sending to other people follows the sending rule (asked for → it goes; his own idea → he asks).
 - **DaVinci Resolve:** "cut the pauses out of this clip", "add titles"… through the `resolve` skill (free Resolve 21.1.0).

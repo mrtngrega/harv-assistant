@@ -78,16 +78,21 @@ _begin_call = ControlCoordinator.begin_call
 
 def begin_call(self: ControlCoordinator, name: str) -> int:
     _forgive(self)
-    return _begin_call(self, name)
+    token = _begin_call(self, name)
+    _acting(self)
+    return token
 
 
 ControlCoordinator.begin_call = begin_call
 
-# Windows opens new windows on the main monitor, but Harv works on his own (Settings › Works on). After
-# an App launch or switch, the window it opened or brought up is moved onto Harv's monitor (the user's
-# report note, 2026-11-19): same size if it fits, centred, maximized again if it was. The gate writes
-# the monitor to HARV_DESKTOP_PIN right before the call ({"at", "region"}; no region = leave it, e.g.
-# the message named another monitor). App's resize mode is Harv placing a window himself: untouched.
+# Windows opens new windows on the main monitor, but Harv works on his own (Settings › Works on). Every
+# window he opens or needs goes there at once (the user's report note of 2026-11-19, and again on
+# 2026-12-27: "sometimes he doesn't"): the one an App launch or switch opened or brought up, also when
+# the app was already running, the later windows of that program (splash screen first), and any window
+# that opens right after a click or key of his. Same size if it fits, centred, maximized again if it
+# was. The gate writes the monitor to HARV_DESKTOP_PIN right before each acting call ({"at", "region"};
+# no region = leave it, e.g. the message named another monitor). App's resize mode is Harv placing a
+# window himself.
 import os.path  # noqa: E402
 import re  # noqa: E402
 
@@ -99,10 +104,17 @@ from windows_mcp.tools import app as app_module  # noqa: E402
 # The moving itself is shared with the watcher for shell launches (windows_pin.py, next to this file;
 # -I leaves this folder off the import path).
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from windows_admin import is_admin, start_normal  # noqa: E402
+from windows_pin import Keeper  # noqa: E402
+from windows_pin import exe_of as _exe_of  # noqa: E402
 from windows_pin import handles as _handles  # noqa: E402
 from windows_pin import is_own as _is_own  # noqa: E402
-from windows_pin import move_onto as _move_onto  # noqa: E402
 from windows_pin import tops as _tops  # noqa: E402
+
+# With admin rights (windows_admin.py) this server reaches every window, but what it launches must not run
+# with them: programs start as the normal user, except the ones that ask for admin rights themselves.
+ADMIN = is_admin()
+NEEDS_ADMIN = 740  # ERROR_ELEVATION_REQUIRED
 
 PIN = os.environ.get("HARV_DESKTOP_PIN", "")
 PIN_FRESH = 120  # seconds: the gate writes it just before the call
@@ -133,28 +145,49 @@ def _tree(pid: int) -> set[int]:
         return set()
 
 
-def _exe_of(pid: int) -> str:
-    from psutil import Process
+_control: ControlCoordinator | None = None
+_keeper = Keeper(lambda: _control._last_physical_event if _control else 0.0)
 
-    try:
-        return Process(pid).name().lower()
-    except Exception:
-        return ""
+
+def _acting(control: ControlCoordinator) -> None:
+    """A desktop tool of Harv's starts: from now, windows that open from it go to his monitor."""
+    global _control
+    _control = control
+    with contextlib.suppress(Exception):
+        _keeper.act(_pin_region())
 
 
 FRONT_WAIT = 3.0  # seconds a launch looks for its window only to bring it to the front (one monitor)
 
 
-def _launched(before: set[int], pid: int = 0, exe: str = "", name: str = "", wait: float | None = None) -> int:
+ALREADY = 1.0  # seconds a launch may take to show a new window before an open one of the same app counts
+
+
+def _open_window(tests, front_before: int) -> int:
+    """The app was already running: its window that came to the front, else its topmost one."""
+    windows = [w for w in _tops() if not _is_own(w[0])]
+    front = win32gui.GetForegroundWindow()
+    if front != front_before:
+        windows.sort(key=lambda w: w[0] != front)
+    for test in tests:
+        hit = next((w[0] for w in windows if test(w)), 0)
+        if hit:
+            return hit
+    return 0
+
+
+def _launched(before: set[int], pid: int = 0, exe: str = "", name: str = "", wait: float | None = None, front: int = 0) -> int:
     """
-    Waits for the window a launch opened and returns it (0 when none showed). Only windows that are
-    new since the launch count, so a window the user already had open is never moved; of those, one
-    of the program's own process tree, else one of the same program (Windows 11's Notepad hands over
-    to another process), else one with the app's name in its title. The wait ends early when the
-    program is gone and nothing new showed in 3 s (a command-line program).
+    Waits for the window a launch opened and returns it (0 when none showed). A window that is new
+    since the launch comes first: one of the program's own process tree, else one of the same program
+    (Windows 11's Notepad hands over to another process), else one with the app's name in its title.
+    None after a second: the app was already running and only came to the front, so its open window is
+    the one. The wait ends early when the program is gone and nothing showed in 3 s (a command-line
+    program).
     """
     exe = os.path.basename(exe or "").lower()
     want = re.sub(r"\s+", " ", name or "").strip().lower()
+    stem = re.sub(r"[^a-z0-9]", "", want)
     start = time.monotonic()
     while True:
         pids = _tree(pid) if pid else set()
@@ -168,6 +201,19 @@ def _launched(before: set[int], pid: int = 0, exe: str = "", name: str = "", wai
             if hit:
                 return hit
         waited = time.monotonic() - start
+        if waited >= ALREADY:
+            hit = _open_window(
+                (
+                    lambda w: w[1] in pids,
+                    lambda w: bool(exe) and _exe_of(w[1]) == exe,
+                    lambda w: bool(stem) and re.sub(r"[^a-z0-9]", "", _exe_of(w[1]).removesuffix(".exe")) == stem,
+                    # A title: the name at its end, as programs write it ("notes.txt - Notepad"), or all of it.
+                    lambda w: bool(want) and re.search(rf"(^|\W){re.escape(want)}$", w[2].strip().lower()) is not None,
+                ),
+                front,
+            )
+            if hit:
+                return hit
         if waited >= (WINDOW_WAIT if wait is None else wait) or (waited >= 3.0 and not pids):
             return 0
         time.sleep(0.25)
@@ -176,14 +222,38 @@ def _launched(before: set[int], pid: int = 0, exe: str = "", name: str = "", wai
 MOVED = " Its window was moved onto your monitor (Harv's), since Windows opens windows on the main one."
 
 
+REFUSED = " Its window could not be moved onto your monitor: it runs as administrator, and Windows lets you neither move nor click such a window. Only the user can work in it."
+
+
 def _pin(hwnd_of) -> bool:
-    region = _pin_region()
-    if region is None:
+    if _pin_region() is None:
         return False
     try:
-        return _move_onto(hwnd_of(), region)
+        return _keeper.opened(hwnd_of())
     except Exception:
         return False  # never fail the App call over the move
+
+
+def _was_refused(hwnd: int) -> bool:
+    with contextlib.suppress(Exception):
+        return bool(hwnd) and _pin_region() is not None and _keeper.refused(win32gui.GetWindowText(hwnd))
+    return False
+
+
+# An App switch moves the window before it brings it to the front, so it never shows on the user's monitor,
+# and it is the window that was asked for even when Windows refuses the front (the front one was moved before).
+_find_window = Desktop._find_window_by_name
+
+
+def _find_window_by_name(self: Desktop, name: str):
+    window, error = _find_window(self, name)
+    if window is not None and getattr(self, "_harv_switching", False):
+        self._harv_moved = _pin(lambda: window.handle)
+        self._harv_hwnd = window.handle
+    return window, error
+
+
+Desktop._find_window_by_name = _find_window_by_name
 
 
 _launch_app = Desktop.launch_app
@@ -233,7 +303,10 @@ if __name__ == "__main__":
 def _start_store_app(appid: str) -> tuple[str, int, int]:
     """A Store app (an AUMID, no path) straight from the shell, like a Start menu click."""
     try:
-        os.startfile(f"shell:AppsFolder\\{appid}")
+        if ADMIN:
+            start_normal(f'explorer.exe "shell:AppsFolder\\{appid}"')
+        else:
+            os.startfile(f"shell:AppsFolder\\{appid}")
     except OSError as e:
         return (f"Couldn't start {appid}: {e}", 1, 0)
     return ("", 0, 0)
@@ -270,6 +343,12 @@ def _store_app(name: str) -> str | None:
 
 
 def launch_app(self: Desktop, name: str):
+    response, status, pid = _start_app(self, name)
+    self._harv_started = status == 0
+    return response, status, pid
+
+
+def _start_app(self: Desktop, name: str):
     self._harv_pid = 0
     key = re.sub(r"\s+", " ", name or "").strip().lower()
     apps = self.get_apps_from_start_menu()
@@ -295,6 +374,17 @@ def launch_app(self: Desktop, name: str):
     appid = apps.get(key, "")
     if appid and not os.path.exists(appid) and "\\" not in appid:
         response, status, pid = _start_store_app(appid)
+    elif ADMIN:
+        from windows_mcp.desktop.utils import resolve_known_folder_guid_path
+
+        exe = resolve_known_folder_guid_path(appid)
+        try:
+            if not exe.lower().endswith(".exe"):
+                raise OSError(NEEDS_ADMIN, "not a program itself")
+            response, status, pid = "", 0, start_normal(f'"{exe}"', os.path.dirname(exe))
+        except OSError:
+            # A console (.msc), or a program that wants admin rights: the way the Start menu opens it.
+            response, status, pid = _start_store_app(appid)
     else:
         response, status, pid = _launch_app(self, key)
     self._harv_pid = pid
@@ -303,24 +393,33 @@ def launch_app(self: Desktop, name: str):
 
 def app(self: Desktop, mode, name=None, loc=None, size=None):
     self._harv_pid = 0
+    self._harv_moved, self._harv_hwnd, self._harv_started = False, 0, False
     before = _handles() if mode == "launch" else set()
-    result = _app(self, mode, name, loc, size)
+    front = win32gui.GetForegroundWindow()
+    self._harv_switching = mode == "switch"
+    try:
+        result = _app(self, mode, name, loc, size)
+    finally:
+        self._harv_switching = False
+    hwnd = 0
     if mode == "switch":
-        moved = _pin(win32gui.GetForegroundWindow)
-    elif mode == "launch" and isinstance(result, str) and "launch" in result.lower() and "not found" not in result.lower():
+        moved, hwnd = self._harv_moved, self._harv_hwnd
+    elif mode == "launch" and self._harv_started:
         pid = getattr(self, "_harv_pid", 0)
         # One look for the new window (Windows-MCP already waited for it): moved onto Harv's monitor,
         # then brought to the front. A program started from this background server stays behind the
         # window in front (the speed round, 2026-12-13: Calculator opened behind Harv's own window,
         # and Harv spent a step on App switch); the app lets this server raise it (pill.rs).
-        hwnd = _launched(before, pid=pid, name=name, wait=None if _pin_region() else FRONT_WAIT)
+        hwnd = _launched(before, pid=pid, name=name, wait=None if _pin_region() else FRONT_WAIT, front=front)
         moved = bool(hwnd) and _pin(lambda: hwnd)
         if hwnd:
             with contextlib.suppress(Exception):
                 self.bring_window_to_top(hwnd)
     else:
         moved = False
-    return f"{result}{MOVED}" if moved and isinstance(result, str) else result
+    if not isinstance(result, str):
+        return result
+    return f"{result}{MOVED}" if moved else f"{result}{REFUSED}" if _was_refused(hwnd) else result
 
 
 Desktop.launch_app = launch_app
@@ -329,15 +428,29 @@ Desktop.app = app
 _launch_executable = app_module._launch_executable
 
 
+def _start_executable(executable, args, cwd):
+    if ADMIN:
+        import subprocess
+
+        path, folder, argv = app_module._resolve_executable(executable), app_module._resolve_cwd(cwd), app_module._as_args(args)
+        try:
+            pid = start_normal(subprocess.list2cmdline([str(path), *argv]), str(folder) if folder else None)
+            return json.dumps({"pid": pid, "executable": str(path), "args": argv, "cwd": str(folder) if folder else None}, indent=2)
+        except OSError as e:
+            if e.errno != NEEDS_ADMIN:
+                raise
+    return _launch_executable(executable, args, cwd)
+
+
 def launch_executable(executable, args, cwd):
-    before = _handles()
-    out = _launch_executable(executable, args, cwd)
+    before, front = _handles(), win32gui.GetForegroundWindow()
+    out = _start_executable(executable, args, cwd)
     try:
         info = json.loads(out)
         pid = int(info["pid"])
     except (ValueError, KeyError, TypeError):
         return out
-    if _pin(lambda: _launched(before, pid=pid, exe=str(info.get("executable", "")))):
+    if _pin(lambda: _launched(before, pid=pid, exe=str(info.get("executable", "")), front=front)):
         info["moved"] = "onto your monitor (Harv's)"
         return json.dumps(info, indent=2)
     return out

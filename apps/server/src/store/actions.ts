@@ -39,6 +39,8 @@ export interface HeldRow {
   key: string;
   summary: string;
   at: number;
+  /** Its line in the chat with the exact call, to say again when a message didn't answer it. */
+  line?: string;
 }
 
 type Row = {
@@ -76,6 +78,8 @@ export class ActionStore {
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec(SCHEMA);
+    const held = this.db.prepare('PRAGMA table_info(held)').all() as { name: string }[];
+    if (!held.some((c) => c.name === 'line')) this.db.exec('ALTER TABLE held ADD COLUMN line TEXT');
   }
 
   close(): void {
@@ -141,8 +145,8 @@ export class ActionStore {
   /** Replaces what waits for the user's yes in a chat (an empty list clears it). Grants are never kept: a yes must be fresh. */
   setHeld(chatId: string, items: HeldRow[]): void {
     this.db.prepare('DELETE FROM held WHERE chat_id = ?').run(chatId);
-    const stmt = this.db.prepare('INSERT INTO held (chat_id, n, key, summary, at) VALUES (?, ?, ?, ?, ?)');
-    for (const i of items) stmt.run(chatId, i.n, i.key, i.summary, i.at);
+    const stmt = this.db.prepare('INSERT INTO held (chat_id, n, key, summary, at, line) VALUES (?, ?, ?, ?, ?, ?)');
+    for (const i of items) stmt.run(chatId, i.n, i.key, i.summary, i.at, i.line ?? null);
   }
 
   /**
@@ -172,11 +176,11 @@ export class ActionStore {
 
   /** Everything still held, per chat (read once at start). */
   allHeld(): Map<string, HeldRow[]> {
-    const rows = this.db.prepare('SELECT chat_id, n, key, summary, at FROM held ORDER BY chat_id, n').all() as unknown as (HeldRow & {
+    const rows = this.db.prepare('SELECT chat_id, n, key, summary, at, line FROM held ORDER BY chat_id, n').all() as unknown as (HeldRow & {
       chat_id: string;
     })[];
     const out = new Map<string, HeldRow[]>();
-    for (const { chat_id, ...item } of rows) out.set(chat_id, [...(out.get(chat_id) ?? []), item]);
+    for (const { chat_id, line, ...item } of rows) out.set(chat_id, [...(out.get(chat_id) ?? []), { ...item, ...(line ? { line } : {}) }]);
     return out;
   }
 

@@ -9,7 +9,10 @@ import type { ScheduleInput } from '../schedule/schedule.ts';
 import { memoryTools, text } from './memory.ts';
 import { findProject, projectStatus } from './projectStatus.ts';
 import { queryHarvDb } from './harvSelf.ts';
-import { FILESYSTEMS, formatDrive, listDrives } from '../tools/drives.ts';
+import { IS_WINDOWS } from '../platform.ts';
+import { loadSettings } from '../settings.ts';
+import { adminRun } from '../tools/adminRun.ts';
+import { FILESYSTEMS, formatDrive, formatWorked, listDrives } from '../tools/drives.ts';
 import { currentRemote, transcribeAnywhere } from '../voice/anywhere.ts';
 import { voice } from '../voice/stt.ts';
 
@@ -189,6 +192,8 @@ export interface ImageTools {
 /** The chat's own look: its model pick, and the presence demo. */
 export interface ModelTools {
   set(tabId: string, model: 'auto' | 'haiku' | 'sonnet' | 'opus' | 'fable', effort?: EffortLevel): string;
+  /** Runs one of the chat's slash commands right after this reply (`/fresh`, `/compact`…), when the user asked for it. */
+  command?(tabId: string, command: string): { text: string; ok: boolean };
   /** Plays every presence state in this chat on the user's screen, as a simulation. */
   demo?(tabId: string): string;
   /** The plan meters as text (session, weekly, reset times). */
@@ -259,6 +264,11 @@ export function harvServer(
   browser?: BrowserTools,
   models?: ModelTools,
   access?: AccessTools,
+  /** For the chat's Claude Code view (viewTools.ts): what it doesn't get, and format_drive's card. */
+  view?: {
+    without: ReadonlySet<string>;
+    drive: (input: Record<string, unknown>, signal: AbortSignal, format: () => Promise<string>) => Promise<string>;
+  },
 ) {
   return createSdkMcpServer({
     name: 'harv',
@@ -277,6 +287,19 @@ export function harvServer(
               },
               async ({ model, effort }) => text(models.set(tabId, model, effort)),
             ),
+            ...(models.command
+              ? [
+                  tool(
+                    'run_command',
+                    'Run a slash command of this chat for the user, when they ask for it in any words ("do the fresh routine", "start fresh", "compact this chat", "clear this chat"). It runs by itself right after this reply ends. "/fresh" saves everything, writes the handoff summary and starts a fresh session in this chat, all in its own turn: so don\'t save or summarize first, just call this and say it in a few words. "/clear" deletes the chat\'s lines: only when they ask for exactly that. Never as your own idea.',
+                    { command: z.string().max(500).describe('As the user would type it, e.g. "/fresh" or "/compact"') },
+                    async ({ command }) => {
+                      const r = models.command!(tabId, command);
+                      return r.ok ? text(r.text) : { ...text(r.text), isError: true };
+                    },
+                  ),
+                ]
+              : []),
             ...(models.demo
               ? [
                   tool(
@@ -346,8 +369,30 @@ export function harvServer(
             .optional()
             .describe('Erase the whole disk (all partitions, e.g. an old installer stick) and make one volume of it; Windows only'),
         },
-        async (req) => text(await formatDrive(req)),
+        async (req, extra) => {
+          const signal = (extra as { signal?: AbortSignal } | undefined)?.signal ?? new AbortController().signal;
+          const answer = await (view ? view.drive(req, signal, () => formatDrive(req)) : formatDrive(req));
+          return formatWorked(answer) ? text(answer) : { ...text(answer), isError: true };
+        },
       ),
+      ...(IS_WINDOWS && loadSettings().adminRights
+        ? [
+            tool(
+              'admin_run',
+              "Run a PowerShell command on this PC with administrator rights and get its output (Windows PowerShell 5.1, no window, no input). Only for what truly needs an administrator: services, drivers, machine-wide settings and folders, system repair, reading what only an administrator sees. Everything else goes through your normal shell. The gate judges it like any command: reading runs, a change is held unless the user asked for it. Don't use Start-Process -Verb RunAs for this: its output never comes back. A window the user should see is opened with your normal tools, not here: what this starts runs as administrator and stays hidden.",
+              {
+                command: z.string().min(1),
+                description: z.string().optional().describe('What it does, in a few plain words'),
+                cwd: z.string().optional().describe('Folder to run it in'),
+                seconds: z.number().int().min(5).max(1800).optional().describe('Longest it may take (default 120)'),
+              },
+              async ({ command, cwd, seconds }, extra) => {
+                const r = await adminRun(command, { cwd, seconds, signal: (extra as { signal?: AbortSignal } | undefined)?.signal });
+                return r.ok ? text(r.text || 'Done, no output.') : { ...text(r.text), isError: true };
+              },
+            ),
+          ]
+        : []),
       tool(
         'harv_db',
         "Read Harv's own database (harv.db): every chat and its lines, every model·effort pick and its tokens (routes), every action the safety gate let through (actions), projects, scheduled tasks, sync state. Without sql it lists the tables, their columns and row counts. sql: one read-only query (SELECT / WITH / PRAGMA table_info), at most 200 rows. Use it for questions about your own history and usage.",
@@ -616,7 +661,7 @@ export function harvServer(
           }
         },
       ),
-    ]),
+    ]).filter((t) => !view?.without.has(t.name)),
   });
 }
 

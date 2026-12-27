@@ -1,3 +1,4 @@
+import { IS_WINDOWS } from '../platform.ts';
 import type { Tier } from '@harv/shared';
 
 export interface Verdict {
@@ -23,11 +24,18 @@ export interface Verdict {
 /** Harv's own tool that types a command into the chat's visible terminal (PowerShell on Windows, the user's shell elsewhere). */
 export const TERMINAL_RUN = 'mcp__harv__terminal_run';
 
+/** Harv's own tool that runs a PowerShell command with administrator rights (tools/adminRun.ts). */
+export const ADMIN_RUN = 'mcp__harv__admin_run';
+
 /** Formats a USB drive: always a card, the one action card left (the user's wish, 2026-11-09). */
 export const FORMAT_DRIVE = 'mcp__harv__format_drive';
 
 /** Built-in tools Harv may use; anything else is refused. Every tool that runs a shell command is checked as one. */
-export const SHELL_TOOLS = ['Bash', 'PowerShell', TERMINAL_RUN];
+export const SHELL_TOOLS = ['Bash', 'PowerShell', TERMINAL_RUN, ADMIN_RUN];
+
+/** Which shell a SHELL_TOOLS tool runs its command in. */
+export const shellOf = (tool: string): 'powershell' | 'bash' =>
+  tool === 'PowerShell' || tool === ADMIN_RUN || (tool === TERMINAL_RUN && IS_WINDOWS) ? 'powershell' : 'bash';
 
 export const FILE_WRITE_TOOLS = ['Write', 'Edit', 'MultiEdit', 'NotebookEdit'];
 

@@ -28,6 +28,11 @@ const DISPLAYS = fileURLToPath(new URL('./windows_displays.py', import.meta.url)
 /** Moves windows a shell command opens onto Harv's monitor (windows_pin.py). */
 const PIN_SCRIPT = fileURLToPath(new URL('./windows_pin.py', import.meta.url));
 
+/** Runs one of these scripts with admin rights (windows_admin.py), so programs that run as administrator are in reach too. */
+const ADMIN = fileURLToPath(new URL('./windows_admin.py', import.meta.url));
+/** Python's arguments for a script, with admin rights when the user gave them (Settings › Administrator rights). */
+const pythonArgs = (script: string, ...rest: string[]) => ['-I', ...(loadSettings().adminRights ? [ADMIN] : []), script, ...rest];
+
 /**
  * How the server is started. Its telemetry (PostHog, on unless told otherwise; it sends every
  * tool's result) is always off, and only the allowed tools exist: its shell, file, registry,
@@ -45,8 +50,8 @@ export const WINDOWS_MCP_ENV: Record<string, string> = {
 };
 
 /**
- * The next App launch/switch moves its window onto `area` (windows_mcp_quiet.py), or leaves it where
- * it opens with null: Windows opens new windows on the main monitor, and Harv works on his own.
+ * The windows the next desktop action opens or brings up go onto `area` (windows_mcp_quiet.py), or stay
+ * where they open with null: Windows opens new windows on the main monitor, and Harv works on his own.
  */
 export function pinWindows(area: WorkArea | null): void {
   try {
@@ -56,7 +61,10 @@ export function pinWindows(area: WorkArea | null): void {
   }
 }
 
-/** How long the watcher moves new windows, and how long a command waits for it to list the open ones. */
+/** How old the list of monitors may be before a look at it reads it again. */
+const MONITORS_FRESH_MS = 60_000;
+
+/** How long the watcher moves new windows (later ones of the same programs for a minute), and how long a command waits for it to list the open ones. */
 const WATCH_SECONDS = 15;
 const READY_WAIT_MS = 3000;
 
@@ -68,11 +76,12 @@ const READY_WAIT_MS = 3000;
 export function watchLaunch(area: WorkArea): Promise<void> {
   if (!existsSync(PYTHON)) return Promise.resolve();
   return new Promise((resolve) => {
-    const child = spawn(PYTHON, ['-I', PIN_SCRIPT, 'watch', ...area.region.map(String), String(WATCH_SECONDS)], {
+    const child = spawn(PYTHON, pythonArgs(PIN_SCRIPT, 'watch', ...area.region.map(String), String(WATCH_SECONDS)), {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'ignore'],
     });
     const timer = setTimeout(resolve, READY_WAIT_MS);
+    child.unref();
     let out = '';
     child.stdout.on('data', (chunk: Buffer) => {
       out += chunk.toString();
@@ -86,7 +95,7 @@ export function watchLaunch(area: WorkArea): Promise<void> {
       clearTimeout(timer);
       resolve();
       const moved = /\{"moved".*\}/.exec(out)?.[0];
-      if (moved && moved !== '{"moved": []}') console.log(`[harv] moved onto Harv's monitor: ${moved}`);
+      if (moved && moved !== '{"moved": [], "refused": []}') console.log(`[harv] moved onto Harv's monitor: ${moved}`);
     });
   });
 }
@@ -123,6 +132,7 @@ export class WindowsMcp {
   private installing = false;
   private error: string | undefined;
   private monitors: Monitor[] = [];
+  private monitorsAt = 0;
 
   constructor(private onChange: (status: DesktopStatus) => void = () => {}) {
     this.refreshMonitors();
@@ -131,6 +141,7 @@ export class WindowsMcp {
   /** Reads the monitors again in the background (at start, and whenever Settings asks). */
   refreshMonitors(): void {
     if (!this.installed()) return;
+    this.monitorsAt = Date.now();
     execFile(PYTHON, ['-I', DISPLAYS], { windowsHide: true, timeout: 10_000 }, (err, stdout) => {
       if (err) return;
       try {
@@ -144,6 +155,8 @@ export class WindowsMcp {
 
   /** The monitor chats work on: the user's pick in Settings, else the smallest (null until known). */
   area(): WorkArea | null {
+    // A monitor switched on after Harv started counts too: read again in the background, a minute apart at most.
+    if (Date.now() - this.monitorsAt > MONITORS_FRESH_MS) this.refreshMonitors();
     return workArea(this.monitors, loadSettings().desktopScreen);
   }
 
@@ -175,7 +188,12 @@ export class WindowsMcp {
   /** What chats load, when the user turned it on and it's installed (else nothing). */
   server(): McpStdioServerConfig | undefined {
     if (!loadSettings().desktopControl || !this.installed()) return undefined;
-    return { type: 'stdio', command: PYTHON, args: WINDOWS_MCP_ARGS, env: WINDOWS_MCP_ENV };
+    return {
+      type: 'stdio',
+      command: PYTHON,
+      args: loadSettings().adminRights ? ['-I', ADMIN, ...WINDOWS_MCP_ARGS.slice(1)] : WINDOWS_MCP_ARGS,
+      env: WINDOWS_MCP_ENV,
+    };
   }
 
   /** Settings › Install: the venv with the reviewed version, once per computer (needs Python 3.14, the `py` launcher). */

@@ -56,6 +56,13 @@ export function imageFileName(prompt: string, at: Date, ext = '.png', n = 0): st
   return `${stamp}-${slug}${n ? `-${n + 1}` : ''}${ext}`;
 }
 
+/** The first of `imageFileName`'s names that isn't taken (the number goes after the cut, so it always changes the name). */
+export function freeImageName(prompt: string, at: Date, ext: string, taken: (name: string) => boolean): string {
+  let n = 0;
+  while (taken(imageFileName(prompt, at, ext, n))) n++;
+  return imageFileName(prompt, at, ext, n);
+}
+
 /** The file extension for a picture's MIME type. */
 export function extOf(data: Buffer): string {
   // From the bytes themselves: Gemini serves JPEGs, and a screenshot is a PNG, whatever the URL says.
@@ -70,6 +77,8 @@ const SIGNED_IN = `!!document.querySelector('[aria-label*="Google Account" i], i
 const SIGNED_OUT = `!!document.querySelector('a[href*="ServiceLogin"], a[href*="accounts.google.com/v3/signin"]') || [...document.querySelectorAll('button, a')].some(e => e.innerText?.trim() === 'Sign in')`;
 const EDITOR = `document.querySelector('div.ql-editor[contenteditable="true"]')`;
 const BUSY = `!!document.querySelector('button[aria-label*="Stop" i]')`;
+/** Pop-ups that cover the page ("Gemini is more relevant with location", 2026-12-24): only ever put away, never agreed to. */
+const DISMISS = `[...document.querySelectorAll('button')].find(b => /^(Dismiss|Not now|No thanks)$/i.test(b.innerText.trim()))?.click()`;
 const LAST_ANSWER = `[...document.querySelectorAll('model-response')].at(-1)`;
 /** The answer's big pictures (icons and avatars are small), and their addresses. */
 const ANSWER_IMAGE_ELEMENTS = `[...(${LAST_ANSWER}?.querySelectorAll('img') ?? [])].filter(i => i.complete && i.naturalWidth >= 256 && i.naturalHeight >= 256)`;
@@ -166,6 +175,7 @@ export class GeminiImages {
         `[...document.querySelectorAll('button')].find(e => /^(Reject all|Odmietnuť všetko)$/.test(e.innerText.trim()))?.click()`,
       );
       await sleep(1200);
+      await page.eval(DISMISS);
       if (!(await page.eval<boolean>(SIGNED_IN)) && (await page.eval<boolean>(SIGNED_OUT))) {
         throw new GeminiProblem('signed-out');
       }
@@ -191,6 +201,7 @@ export class GeminiImages {
       let quietSince = 0;
       while (Date.now() - start < ANSWER_MS) {
         await sleep(1500);
+        await page.eval(DISMISS).catch(() => undefined);
         const busy = await page.eval<boolean>(BUSY).catch(() => true);
         srcs = await page.eval<string[]>(ANSWER_IMAGES).catch(() => []);
         if (busy) {
@@ -218,8 +229,7 @@ export class GeminiImages {
         const img = (await this.download(page, i)) ?? (await this.bytes(page, src, images));
         if (!img) continue;
         const ext = extOf(img);
-        let name = imageFileName(prompt, at, ext, i);
-        for (let n = 2; existsSync(join(this.outDir, name)); n++) name = imageFileName(`${prompt} ${n}`, at, ext, i);
+        const name = freeImageName(prompt, at, ext, (f) => existsSync(join(this.outDir, f)));
         const path = join(this.outDir, name);
         writeFileSync(path, img);
         paths.push(path);
@@ -263,8 +273,9 @@ export class GeminiImages {
   }
 
   /**
-   * The answer's picture number `i` in full size: Gemini's "Download full size image" button (it
-   * shows when the picture is hovered), saved by Chrome into a folder of its own. Null if it fails.
+   * The answer's picture number `i` in full size, saved by Chrome into a folder of its own: Gemini's
+   * "Download full size image" button (it shows when the picture is hovered), else Download in the
+   * picture's "More options" menu, where it moved in December 2026. Null if it fails.
    */
   private async download(page: CdpPage, i: number): Promise<Buffer | null> {
     const dir = mkdtempSync(join(tmpdir(), 'harv-gemini-'));
@@ -280,13 +291,13 @@ export class GeminiImages {
       const clicked = await page.eval<boolean>(`(() => {
         const img = ${ANSWER_IMAGE_ELEMENTS}[${i}];
         const isDownload = (b) => /^Download full size/i.test(b.getAttribute('aria-label') || '');
-        const near = img.closest('generated-image, single-image, .image-container');
+        const near = img?.closest('generated-image, single-image, .image-container');
         const b = (near && [...near.querySelectorAll('button')].find(isDownload)) || [...${LAST_ANSWER}.querySelectorAll('button')].filter(isDownload)[${i}];
         if (!b) return false;
         b.click();
         return true;
       })()`);
-      if (!clicked) return null;
+      if (!clicked && !(await this.downloadFromMenu(page, i))) return null;
       const end = Date.now() + 60_000;
       while (Date.now() < end) {
         await sleep(500);
@@ -305,6 +316,28 @@ export class GeminiImages {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+
+  /** Picks Download in the "More options" menu by picture `i` (the answer's own menu when the picture has none). */
+  private async downloadFromMenu(page: CdpPage, i: number): Promise<boolean> {
+    const opened = await page.eval<boolean>(`(() => {
+      const img = ${ANSWER_IMAGE_ELEMENTS}[${i}];
+      const isMenu = (b) => /^More options/i.test(b.getAttribute('aria-label') || '');
+      const near = img?.closest('generated-image, single-image, .image-container');
+      const all = [...${LAST_ANSWER}.querySelectorAll('button')].filter(isMenu);
+      const b = (near && [...near.querySelectorAll('button')].find(isMenu)) || all[${i}] || all[0];
+      if (!b) return false;
+      b.click();
+      return true;
+    })()`);
+    if (!opened) return false;
+    await sleep(900);
+    return page.eval<boolean>(`(() => {
+      const item = [...document.querySelectorAll('[role=menuitem], .mat-mdc-menu-item')].find(b => /download/i.test(b.innerText));
+      if (!item) return false;
+      item.click();
+      return true;
+    })()`);
   }
 
   /** A picture's bytes: fetched by the page, else from Chrome's network log, else a screenshot of it. */
@@ -338,7 +371,7 @@ export class GeminiImages {
 }
 
 /** A picture the user gave Harv: it must exist, be a picture and fit. */
-function checkInput(path: string): { path: string } {
+export function checkInput(path: string): { path: string } {
   if (!INPUT_TYPES.includes(extname(path).toLowerCase())) throw new GeminiProblem(`${basename(path)} isn’t a PNG, JPG or WebP picture.`);
   const st = statSync(path, { throwIfNoEntry: false });
   if (!st?.isFile()) throw new GeminiProblem(`${path} doesn’t exist.`);

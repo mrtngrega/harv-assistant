@@ -126,7 +126,7 @@ ConvertTo-Json -Depth 4 -Compress -InputObject $disks`;
 
 // Runs elevated (one UAC prompt): checks the disk once more (same name and size, still USB, not
 // boot/system) and only then formats. Writes "ok" or "error: …" to the result file.
-const WIN_FORMAT = `param([string]$ParamFile, [string]$OutFile)
+export const WIN_FORMAT = `param([string]$ParamFile, [string]$OutFile)
 $ErrorActionPreference = 'Stop'
 try {
   $p = Get-Content -Raw -LiteralPath $ParamFile | ConvertFrom-Json
@@ -140,7 +140,10 @@ try {
     if ($disk.IsReadOnly) { Set-Disk -Number $p.disk -IsReadOnly $false }
     if ($disk.PartitionStyle -ne 'RAW') { Clear-Disk -Number $p.disk -RemoveData -RemoveOEM -Confirm:$false }
     $style = if ([double]$disk.Size -gt 2TB) { 'GPT' } else { 'MBR' }
-    Initialize-Disk -Number $p.disk -PartitionStyle $style
+    # Clear-Disk leaves some sticks (a GPT installer) set up instead of RAW, and Initialize-Disk then throws (2026-12-27).
+    $now = Get-Disk -Number $p.disk
+    if ($now.PartitionStyle -eq 'RAW') { Initialize-Disk -Number $p.disk -PartitionStyle $style }
+    elseif ($now.PartitionStyle -ne $style) { Set-Disk -Number $p.disk -PartitionStyle $style }
     $part = New-Partition -DiskNumber $p.disk -UseMaximumSize -AssignDriveLetter
     Format-Volume -Partition $part -FileSystem $fs -NewFileSystemLabel $p.label -Confirm:$false -Force | Out-Null
     "ok $($part.DriveLetter)" | Set-Content -LiteralPath $OutFile
@@ -309,6 +312,9 @@ async function linuxFormat(t: Target): Promise<string> {
     }`;
   }
 }
+
+/** A format_drive answer that means the drive was formatted; anything else is logged as failed. */
+export const formatWorked = (answer: string) => answer.startsWith('Done:');
 
 /** The card's summary, from the call alone (the gate can't look at the drives). */
 export function formatSummary(input: Record<string, unknown>): string {

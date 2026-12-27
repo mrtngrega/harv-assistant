@@ -42,7 +42,8 @@ const SENSITIVE_PATHS: RegExp[] = [
   /[\\/]discord\w*[\\/]local storage/i,
   /[\\/]telegram desktop[\\/]tdata/i,
   /[\\/]steam[\\/](ssfn|config[\\/](loginusers|config)\.vdf)/i,
-  sensitive(String.raw`[\\/](bitwarden|1password|keepassxc|logmein hamachi)([\\/]|END)`),
+  // Their data folders, not where the program itself is installed: listing Hamachi's .exe was refused (2026-12-24).
+  sensitive(String.raw`(?<!program files( \(x86\))?[\\/]*)[\\/](bitwarden|1password|keepassxc|logmein hamachi)([\\/]|END)`),
   /[\\/]tailscale[\\/][^\\/]*state/i,
   // Harv's own browsers (the shared one, Gemini's): their logins, cookies and history, at any depth (audit S3).
   /[\\/]\.harv[\\/](browser-profile|gemini-profile|browser-data)([\\/]|$)/i,

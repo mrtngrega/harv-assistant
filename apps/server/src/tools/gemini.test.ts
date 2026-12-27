@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { classify } from '../safety/classify.ts';
 import { sessionVars } from './chrome.ts';
-import { extOf, imageFileName } from './gemini.ts';
+import { extOf, freeImageName, imageFileName } from './gemini.ts';
 
 describe('pictures from Gemini', () => {
   const at = new Date(2026, 9, 28, 19, 5);
@@ -15,6 +15,19 @@ describe('pictures from Gemini', () => {
     expect(imageFileName('cat', at, '.png', 1)).toBe('2026-10-28-1905-cat-2.png');
     // The time, at most 40 characters of words, the extension.
     expect(imageFileName('x'.repeat(100), at)).toBe(`2026-10-28-1905-${'x'.repeat(40)}.png`);
+  });
+
+  // 2026-12-24: two pictures in one minute whose prompts share their first 40 letters hung the whole server.
+  it('finds a free name for long prompts that start the same', () => {
+    const files = new Set<string>();
+    const long = 'a silver hatchback from the front in the rain, ';
+    for (const what of ['lights off', 'lights on', 'doors open'])
+      files.add(freeImageName(long + what, at, '.jpg', (f) => files.has(f) || (files.size > 9 && !!expect.fail('loops'))));
+    expect([...files]).toEqual([
+      '2026-10-28-1905-a-silver-hatchback-from-the-front-in-the.jpg',
+      '2026-10-28-1905-a-silver-hatchback-from-the-front-in-the-2.jpg',
+      '2026-10-28-1905-a-silver-hatchback-from-the-front-in-the-3.jpg',
+    ]);
   });
 
   it('keeps the picture’s own type', () => {

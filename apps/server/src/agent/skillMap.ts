@@ -56,7 +56,10 @@ export const SKILL_MAP: SkillUse[] = [
   },
   { name: 'skill-finder', when: '"is there a skill / tool / MCP for X", or a link or reel about a skill or AI tool to check' },
   { name: 'video', when: 'a video link or reel (YouTube, Instagram, TikTok…): what it says or shows, a summary, notes' },
-  { name: 'google', when: "the user's Gmail, Google Calendar, Drive, Docs or Sheets" },
+  {
+    name: 'google',
+    when: "Always, however small, when the answer or the job is in the user's own Gmail, Google Calendar, Drive, Docs or Sheets, also when it only starts there (print the file in his mail, what somebody wrote him, what he has tomorrow)",
+  },
   { name: 'resolve', when: 'anything in DaVinci Resolve: editing a video, cuts, colour, titles, subtitles, sound, renders' },
   { name: 'clone', when: "building the user's own version of an existing app, or asking how an app works in order to rebuild it" },
   { name: 'find-docs', when: 'how to use a specific library, framework, CLI, SDK or API (current syntax, config, versions)' },
@@ -64,7 +67,11 @@ export const SKILL_MAP: SkillUse[] = [
     name: 'learn-from-session',
     when: 'the user corrects how Harv works and the lesson should be kept, or a session ends ("bye", the fresh routine)',
   },
-  { name: 'pdf', when: 'reading, filling, merging or making a PDF file', builtIn: true },
+  {
+    name: 'print',
+    when: 'Always when something goes on paper, on a printer: a PDF, a label, a picture ("print this", "vytlač"); when the file is still in his mail or Drive: google first, then this',
+  },
+  { name: 'pdf', when: 'reading, filling, merging or making a PDF file (printing one is the print skill)', builtIn: true },
   { name: 'docx', when: 'a Word file (.docx) to read, make or change', builtIn: true },
   { name: 'xlsx', when: 'a spreadsheet file (.xlsx, .csv) to read, make or change', builtIn: true },
   { name: 'pptx', when: 'a PowerPoint file (.pptx) to read, make or change', builtIn: true },
@@ -73,6 +80,11 @@ export const SKILL_MAP: SkillUse[] = [
   { name: 'codebase-design', when: "designing a module's interface, where a seam goes, making code easier to test", project: true },
   { name: 'improve-codebase-architecture', when: "how to restructure or clean up a whole codebase's architecture", project: true },
   { name: 'deslop', when: 'cleaning up or slimming down code that grew over many fix rounds, after a big feature', project: true },
+  {
+    name: 'stranger-test',
+    when: 'a new feature, page, app or project is about to be called finished, or the user wants to know whether a random person could use it on the first try ("stranger test")',
+    project: true,
+  },
   { name: 'ui-check', when: 'checking a screen in the real app after a UI change, or when something looks off', project: true },
   {
     name: 'writing-for-agents',

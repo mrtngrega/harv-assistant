@@ -95,7 +95,6 @@ export function StatusLine({ tab, children }: { tab: Tab | undefined; children?:
     const n = heldWaiting(tab.lines);
     color = COLOR.warn;
     label = `waiting for your yes · ${n} held`;
-    extra = n > 1 ? 'reply yes, no, or yes 1' : 'reply yes or no';
   } else {
     label = 'idle';
     if (tab?.lastTurn) extra = `last reply ${formatElapsed(tab.lastTurn.ms)} · ↓ ${tokens(tab.lastTurn.tokens)} tokens`;

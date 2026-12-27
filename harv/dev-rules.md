@@ -37,14 +37,15 @@ Realistic shapes drawn in code tend to come out lumpy; a clean line drawing to w
 4. **Say early when it isn't working.** If two tries still look wrong, offer a different approach (another reference, a simpler style, the photo with a filter).
 5. **Keep the tools local:** image tools in a venv in the temp folder or the project, and the generator scripts in the project.
 
-## Testing (when the user asks for a test pass)
+## Testing (when the user asks for a test pass; rule 7 for everything new)
 
 1. Test backend and frontend from many angles: normal use, edge cases, restarts, odd input. For UIs use `ui-check`. Time anything that should feel quick from the user's moment (the click, the login), not from when your own part starts.
 2. Don't fix on the spot. Re-check each finding to make sure it's real.
-3. Report all verified findings in one list (what, where, how to reproduce, severity), then wait for the green light before fixing.
+3. Report all verified findings in one list (what, where, how to reproduce, severity), then wait for the green light before fixing. A "fix everything" covers that list only: what turns up later is listed first too.
 4. **One flaw pointed out means all of its kind.** When the user shows one small UI fault, find every one like it by measuring, not by eye, on each computer's engine, and fix them all.
 5. Clean up what a test made by the exact ids or paths you listed first, never by a pattern that could also match the user's own things.
-6. Tests that take over the user's computer (mouse, typing, opening apps) run only while they're away or after a heads-up: look first whether they're using it. Tests through a debug port don't count as real input: anything that reacts to real input still needs one real try by the user. Test input that can reach a live outside system (a console, an account, a store, a chat) is inert by default and stops the moment the user confirms it arrives.
+6. Tests that take over the user's computer (mouse, typing, opening apps) run only while they're away or after a heads-up: look first whether they're using it. Tests through a debug port don't count as real input: anything that reacts to real input still needs one real try by the user. A test never hands a destructive command to code that would really run it. Test input that can reach a live outside system (a console, an account, a store, a chat) is inert by default and stops the moment the user confirms it arrives.
+7. **The stranger test** (the user's standing wish; no need to ask): everything new that somebody will use is tried by a fresh helper agent who knows nothing about it and sees only the screen, before you call it finished: could a random person use it on the first try? How: the `stranger-test` skill.
 
 ## Git
 

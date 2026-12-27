@@ -103,7 +103,7 @@ export function pickFor(c: Classification, weeklyUsed?: number, allowFable = fal
   if (allowFable && c.difficulty === 5) parts.push('Fable allowed');
   if (c.stakes === 'high' && c.difficulty < 5) {
     // Opus·medium is enough for hard, risky work: Opus·high only for difficulty 5, a struggling reply
-    // or "Try harder" (the user, 2026-11-22: the Windows debloat chat ran on opus·high throughout).
+    // or "Try harder" (the user, 2026-11-22: a real chat ran on opus·high throughout).
     if (pick.model !== 'opus') pick = stepUp(pick) ?? pick;
     parts.push('high stakes');
   }

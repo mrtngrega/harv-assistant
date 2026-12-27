@@ -107,7 +107,10 @@ export function wsRoute(app: FastifyInstance, d: WsDeps) {
           browserHost.result(msg.reqId, msg.ok, msg.value, msg.error);
           break;
         case 'chat.send':
-          if (msg.answer === 'yes' || msg.answer === 'no') gate.answerNext(msg.tabId, msg.answer);
+          if (msg.answer === 'yes' || msg.answer === 'no') {
+            const items = Array.isArray(msg.answerItems) ? msg.answerItems.filter((n) => Number.isInteger(n)) : undefined;
+            gate.answerNext(msg.tabId, msg.answer, items);
+          }
           void chats.send(msg.tabId, msg.text, msg.model, msg.effort, msg.attachments, msg.spoken === true);
           break;
         case 'chat.stop':

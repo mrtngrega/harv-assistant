@@ -11,7 +11,7 @@ import { IS_WINDOWS, OS_NAME, pathKey } from '../platform.ts';
 import { DESKTOP_SERVER, type WorkArea } from '../safety/desktop.ts';
 import type { SafetyGate } from '../safety/gate.ts';
 import { PLANS_DIR, WORKSPACE } from '../safety/paths.ts';
-import { workDir } from '../settings.ts';
+import { loadSettings, workDir } from '../settings.ts';
 import type { ChatStore } from '../store/chats.ts';
 import {
   harvServer,
@@ -102,6 +102,9 @@ export interface ChatContext {
 
 /** Windows-MCP's own rules: the pill is out of captures, and the user's input pauses Harv. */
 const WINDOWS_DESKTOP = `A pill on the user's screen shows what you're doing and lets them stop you; it's left out of screenshots. The desktop is the user's first: an action fails with USER_CONTROL when they used the mouse or keyboard in the last 10 seconds (their message and the 15 seconds after it don't count), so then wait 10 seconds with PowerShell's \`Start-Sleep 10\` (the desktop tools, Wait and Snapshot included, are refused too while the user is active) and try once more. If it fails again, or with CONTROL_PREEMPTED (they moved the mouse while you worked), they've taken over: stop and ask.`;
+/** With Settings › Administrator rights: windows that run as administrator are ordinary windows to Harv. */
+const ADMIN_WINDOWS =
+  ' You have administrator rights here: you can also read, move and use windows of programs that run as administrator (Disk Management, installers). The programs you launch run as the user, not as administrator, unless they need it themselves.';
 
 /** Harv's Linux server (tools/linux_desktop.py, KDE on Wayland, docs/PLAN.md §6af). */
 const LINUX_DESKTOP = `On this Linux computer (KDE Plasma, Wayland): Snapshot reads the window in front (or the one you name with \`window\`, part of its title or app name) and lists the other windows; Click and Type by label press the element itself without moving the mouse, so prefer labels; a loc moves the real mouse. Some apps (Chrome, Electron apps like Discord) don't show their elements: use a Screenshot and points there. A pill on the user's screen shows what you're doing and lets them stop you; here it shows up in Screenshots (it's not part of the app). The desktop is the user's first: if something changed that you didn't do (another window came to the front, the mouse moved, text appeared), the user is using it: stop and ask.`;
@@ -114,11 +117,13 @@ const DESKTOP_NOTE = `- Desktop control (the ${DESKTOP_SERVER} tools, the user t
   - The gate holds a risky step (Send, Buy, Delete, Enter in a message box, a password or card field) until the user says yes, unless their message asked for it; it knows what you click from your last Snapshot. Scheduled and background turns can't act.
   - ${IS_WINDOWS ? WINDOWS_DESKTOP : LINUX_DESKTOP}`;
 
+const adminNote = () => (IS_WINDOWS && loadSettings().adminRights ? ADMIN_WINDOWS : '');
+
 /** Which monitor to work on (docs/PLAN.md §6t item 1 "Monitors"); nothing to say with one monitor. */
 function monitorNote(area: WorkArea | null | undefined): string {
   if (!area || area.count < 2) return '';
   const [l, t, r, b] = area.region;
-  return ` The PC has ${area.count} monitors, and you work on the ${area.label} one (${r - l}×${b - t}, from (${l}, ${t}) to (${r}, ${b}) in the tools' coordinates): your Snapshots and Screenshots are limited to it, and actions on another monitor are refused unless the user's message names that monitor ("on the left monitor"). Windows opens new windows on the main monitor, so App launch and switch move the window they open or bring up onto yours by themselves (the result says so); you never move those by hand. If another window you need is on another monitor, move it onto yours with App mode "resize" and a window_loc inside it, rather than asking to use the other monitor; if resize only maximizes it where it is, switch to it and press Shortcut win+shift+right or win+shift+left (moves the active window to the next monitor).`;
+  return ` The PC has ${area.count} monitors, and you work on the ${area.label} one (${r - l}×${b - t}, from (${l}, ${t}) to (${r}, ${b}) in the tools' coordinates): your Snapshots and Screenshots are limited to it, and actions on another monitor are refused unless the user's message names that monitor ("on the left monitor"). Windows opens new windows on the main monitor, so what App launch and switch open or bring up, and what a click of yours opens, is moved onto yours by itself, also an app the user already had open; you never move those by hand. If another window you need is on another monitor, move it onto yours with App mode "resize" and a window_loc inside it, rather than asking to use the other monitor; if resize only maximizes it where it is, switch to it and press Shortcut win+shift+right or win+shift+left (moves the active window to the next monitor).`;
 }
 
 /** The part about the user's other chats, shared by both kinds of chat. */
@@ -163,6 +168,7 @@ export const CHAT_SKILLS = [
   'figma-templates',
   'google',
   'resolve',
+  'print',
   'clone',
   'docx',
   'xlsx',
@@ -206,7 +212,7 @@ function projectPrompt(chat: ChatContext, project: Project): string {
       '- Background agents you start show in a strip above the prompt, where the user can stop each one; use ListAgents to check on them, and SendMessage to talk to one.',
       "- Harv's own tools: schedule_task / list_scheduled / cancel_scheduled for anything to run later or on a repeat (Claude Code's Cron and ScheduleWakeup tools don't work here). Files you make show as cards, pictures by full path show in the chat, and HTML, SVG and Mermaid open in a live preview pane.",
       ...documentsNote(),
-      ...(chat.desktop ? [DESKTOP_NOTE + monitorNote(chat.desktopArea)] : []),
+      ...(chat.desktop ? [DESKTOP_NOTE + adminNote() + monitorNote(chat.desktopArea)] : []),
       `- The user's home folder is ${homedir()}. Today is ${today}.`,
     ].join('\n'),
     skillMapText(skillsFor(true)),
@@ -223,15 +229,23 @@ function projectPrompt(chat: ChatContext, project: Project): string {
  * What the Claude Code in a chat's view is told (claudeCode.ts): the same knowledge of the user as Harv has, so it
  * works like the dev sessions on Harv do.
  */
-export function claudeCodeBrief({ store, tabId, project }: Pick<ChatContext, 'store' | 'tabId' | 'project'>): string {
+export function claudeCodeBrief({
+  store,
+  tabId,
+  project,
+  desktop,
+  desktopArea,
+}: Pick<ChatContext, 'store' | 'tabId' | 'project' | 'desktop' | 'desktopArea'>): string {
   // The Harv repo's own CLAUDE.md brings the persona.
   const ownRepo = !!project && pathKey(project.path) === pathKey(HARV_REPO);
   const lines = store.transcript(tabId, 60)?.lines ?? [];
   return [
     '# Inside Harv',
     [
-      "- You are the user's Claude Code, running in the Claude Code view of a chat in Harv's dashboard. Harv is their personal assistant, built on Claude; what he knows about them is below, and his rules are how they like to be worked with: follow them as your own. Where a rule names a tool only Harv has (remember, recall, list_chats, terminal_run, browser_*, the gate), do the same with your own tools, and keep to your own permission prompts.",
-      `- Harv's memory is yours to read and keep: one Markdown note per topic in ${MEMORY_DIR} (the index is below). Read a note before you rely on it. To save or correct one, edit its file: keep the header (about, keys, projects, updated) and set updated to today. One topic per note, never a secret.`,
+      "- You are the user's Claude Code, running in the Claude Code view of a chat in Harv's dashboard. Harv is their personal assistant, built on Claude; what he knows about them is below, and his rules are how they like to be worked with: follow them as your own. Your own permission prompts take the place of his safety gate, so what a rule says about the gate, allow or held steps doesn't apply here.",
+      "- You have Harv's own tools too, as mcp__harv__… (a name in his rules like plan_usage, recall, browser_open or terminal_run is one of them): plan_usage before an estimate, and at the start and end of big work for the plan-usage-log note. If they are missing, Harv is restarting: go on without them. set_model and open_project change Harv's side of this chat, not your session.",
+      ...(desktop ? [DESKTOP_NOTE + adminNote() + monitorNote(desktopArea)] : []),
+      `- Harv's memory is yours to read and keep: one Markdown note per topic in ${MEMORY_DIR} (the index is below). Read a note before you rely on it. To save or correct one, use remember, or edit its file: keep the header (about, keys, projects, updated) and set updated to today. One topic per note, never a secret.`,
       '- Harv reads what was said here when the user goes back to his chat, so end a piece of work with a short summary of what changed.',
       `- The user's chats with Harv are in ${join(HARV_HOME, 'harv.db')} (SQLite: tables chats and lines). Open it read-only with Node's node:sqlite, and only when they refer to another chat.`,
       '- It runs only on the Claude subscription: never set an API key or anything billed.',
@@ -283,7 +297,7 @@ function systemPrompt(chat?: ChatContext): string {
     [
       `- You're running inside Harv's dashboard on the user's ${OS_NAME}. Replies render as Markdown in a log-style chat, so keep formatting light.`,
       `- Your tools are Claude Code's full toolset${IS_WINDOWS ? ' (prefer PowerShell for Windows tasks)' : ''}. Background shells and subagents (Agent) show in a strip above the prompt where the user can stop each one; AskUserQuestion shows as a card. The user's own Claude Code setup is there too: their skills, plugins and claude.ai connectors (Claude Docs for docs they asked for; Gmail, Google Calendar, Drive, Docs and Sheets: the google skill says how). Plus Harv's own: remember/recall/forget for your memory, list_chats/read_chat for your other chats, hand_off to give a task to another chat tab, and schedule_task / list_scheduled / cancel_scheduled for anything to run later or on a repeat ("every morning at 8…", "check X in an hour"; Claude Code's own Cron and ScheduleWakeup tools don't work here).`,
-      ...(chat?.desktop ? [DESKTOP_NOTE + monitorNote(chat.desktopArea)] : []),
+      ...(chat?.desktop ? [DESKTOP_NOTE + adminNote() + monitorNote(chat.desktopArea)] : []),
       '- Files you make show as cards with Open and Show in folder; pictures (png, jpg, svg, gif, webp) you make or mention by full path show right in the chat, and HTML pages, SVG and Mermaid open in a live preview pane. So when the user wants a drawing, a diagram, a chart or a small page, make it as a file (SVG, HTML with inline JS/CSS, a Mermaid ```mermaid block, or a picture from Python) and say its full path. Math in replies renders with $…$ and $$…$$.',
       SAFETY_NOTE,
       "- When the user starts a new project, use start_project (never make the folder yourself): ask first whether its GitHub repo should be private or public, and wait for the answer. It makes the folder, git, a starter CLAUDE.md and the repo, so the user's other devices get the project too.",

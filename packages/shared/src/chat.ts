@@ -187,6 +187,8 @@ export type ChatClientMessage =
       spoken?: boolean;
       /** The Yes / No buttons under held steps: the answer itself, so it isn't read or judged again. */
       answer?: 'yes' | 'no';
+      /** With `answer: 'yes'`: only these held steps (their #numbers); the others are dropped. All of them when left out. */
+      answerItems?: number[];
     }
   | { type: 'chat.stop'; tabId: string }
   /** Stop one background task (a subagent or shell) without stopping the reply. */

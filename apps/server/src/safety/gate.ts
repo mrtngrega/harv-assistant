@@ -1,5 +1,5 @@
 import { SAY_FIRST_TAG } from './sayFirst.ts';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import type { HookJSONOutput, PermissionResult } from '@anthropic-ai/claude-agent-sdk';
 import {
@@ -27,11 +27,10 @@ import {
   runningText,
   SHELL_TOOLS,
   startedLines,
-  TERMINAL_RUN,
   type ClassifyContext,
   type Verdict,
 } from './classify.ts';
-import { IS_WINDOWS } from '../platform.ts';
+import { ADMIN_RUN, shellOf } from './base.ts';
 import {
   actsOnDesktop,
   askedForRisk,
@@ -40,7 +39,7 @@ import {
   typesUnseen,
   isDesktopTool,
   launchesProgram,
-  namesAMonitor,
+  namesAnotherMonitor,
   parseSnapshot,
   pointsOf,
   responseText,
@@ -190,7 +189,7 @@ function describeSize(path: string): string {
 function buildPreview(tool: string, input: Record<string, unknown>, verdict: Verdict): string {
   const lines: string[] = [];
   if (SHELL_TOOLS.includes(tool)) {
-    lines.push(`${tool === 'PowerShell' || (tool === TERMINAL_RUN && IS_WINDOWS) ? 'PS>' : '$'} ${String(input.command ?? '')}`);
+    lines.push(`${tool === ADMIN_RUN ? 'admin PS>' : shellOf(tool) === 'powershell' ? 'PS>' : '$'} ${String(input.command ?? '')}`);
   } else if (tool === 'Write') {
     const content = String(input.content ?? '');
     lines.push(`write ${String(input.file_path)} (${content.length} characters):`, ...content.split(/\r?\n/).slice(0, 15));
@@ -250,11 +249,11 @@ function outwardDetail(tool: string, input: Record<string, unknown>, risk?: stri
   return `${risk ? `\nRisk: ${risk}` : ''}${fields ? `\nDetails: ${fields.slice(0, 600)}` : ''}`;
 }
 
+/** The Claude Code view is off the desktop this long after its last step there. */
+const VIEW_IDLE_MS = 60_000;
+
 /** A Yes / No button press counts only for the message it came with (sent right after it). */
 const ANSWER_MS = 30_000;
-
-/** Desktop control's App tool (launch, switch, resize): its window is pinned to Harv's monitor. */
-const APP_TOOL = /^mcp__desktop__App$/;
 
 /** How long the app needs to minimize Harv's window before a screenshot. */
 const STEP_ASIDE_MS = 700;
@@ -311,6 +310,9 @@ export class SafetyGate {
   private heardAt = new Map<string, number>();
   /** Ask-first calls waiting for the user's yes in each chat (they outlive the turn; the next non-yes drops them). */
   private held = new Map<string, HeldItem[]>();
+  private viewIdle: ReturnType<typeof setTimeout> | undefined;
+  /** The chat whose Claude Code view has the desktop; null once a chat of Harv's own took it over. */
+  private viewOn: string | null = null;
   /** What the user's last message said yes to: each key lets one matching call run, during that turn. */
   private grants = new Map<string, Set<string>>();
   /** A yes spent on a call, by its id: given back if the call never reached the other computer (a dropped ssh connection). */
@@ -324,7 +326,7 @@ export class SafetyGate {
   /** Access the user gave in each chat ("full access to the notebook", "do it all"): lasts the whole chat. */
   private chatGrants = new Map<string, Permission[]>();
   /** The Yes / No button the user pressed for the held steps (answerNext), until their message arrives. */
-  private answers = new Map<string, { answer: 'yes' | 'no'; at: number }>();
+  private answers = new Map<string, { answer: 'yes' | 'no'; items: 'all' | number[]; at: number }>();
   /** What Harv said just before the user's message: a yes to his plain-words question is a request. */
   private harvSaid = new Map<string, string>();
   /** When each chat's current and previous turns started: a held action older than the previous turn is stale. */
@@ -447,6 +449,7 @@ export class SafetyGate {
    */
   setTurn(tabId: string, text: string, fromUser = true, harvSaid?: string, scheduled = false): Promise<string> {
     this.turnText.set(tabId, text);
+    this.hooks.desktopArea?.(); // reads the monitors again when the list is old, in time for the first step
     this.userTurn.set(tabId, fromUser && !scheduled);
     if (scheduled) this.scheduledTurns.add(tabId);
     else this.scheduledTurns.delete(tabId);
@@ -609,12 +612,15 @@ export class SafetyGate {
     const items = this.held.get(tabId) ?? [];
     let item = items.find((i) => i.key === key);
     if (!item) {
-      item = { n: Math.max(0, ...items.map((i) => i.n)) + 1, key, summary: verdict.summary || tool, at };
+      const n = Math.max(0, ...items.map((i) => i.n)) + 1;
+      const summary = verdict.summary || tool;
+      const command = SHELL_TOOLS.includes(tool) ? String(input.command ?? '') : '';
+      const line = `Held, waiting for your yes: #${n} ${summary} · ${why}${command ? `\n${command}` : ''}`;
+      item = { n, key, summary, at, line };
       items.push(item);
       this.held.set(tabId, items);
       this.saveHeld(tabId);
-      const command = SHELL_TOOLS.includes(tool) ? String(input.command ?? '') : '';
-      this.hooks.notice(tabId, `Held, waiting for your yes: #${item.n} ${item.summary}. ${why}${command ? `\n${command}` : ''}`);
+      this.hooks.notice(tabId, line);
     }
     this.actions.add({ id, tabId, at, tool, tier: verdict.tier, summary: verdict.summary, reason: why, status: 'blocked', input });
     this.actions.update(id, { result: `Held (#${item.n}): waiting for your yes.` });
@@ -631,11 +637,12 @@ export class SafetyGate {
   /** The user's message read as the answer to what's held: grants, drops, or (unclear) asks again. */
   /**
    * The user pressed Yes or No under the held steps (the user's report note, 2026-11-18): their next
-   * message in this chat is that answer to every step waiting, with no reading or Haiku call. Only the
+   * message in this chat is that answer to every step waiting (or a yes to only `items`, the rest dropped:
+   * his note of 2026-12-24, a yes or no for each step), with no reading or Haiku call. Only the
    * dashboard's own button sends it (the user's own window); it lapses after ANSWER_MS unused.
    */
-  answerNext(tabId: string, answer: 'yes' | 'no'): void {
-    this.answers.set(tabId, { answer, at: Date.now() });
+  answerNext(tabId: string, answer: 'yes' | 'no', items?: number[]): void {
+    this.answers.set(tabId, { answer, items: items ?? 'all', at: Date.now() });
   }
 
   /** `mid`: during a reply, where no note reaches Harv, so a step is only granted or refused, never quietly dropped. */
@@ -645,19 +652,22 @@ export class SafetyGate {
     const items = this.held.get(tabId);
     if (!items?.length) return Promise.resolve('');
     const list = (xs: HeldItem[]) => xs.map((i) => `#${i.n} ${i.summary}`).join('; ');
-    const button = pressed && Date.now() - pressed.at < ANSWER_MS ? pressed.answer : null;
+    const button = pressed && Date.now() - pressed.at < ANSWER_MS ? pressed : null;
     const result = (async () => {
       // Held before Harv's last message (or before a restart): a bare "ok" may answer something else,
       // so Haiku reads it with what Harv last said (the full review, S5/D8).
       const before = this.turnAt.get(tabId)?.before;
       const fresh = items.every((i) => i.at >= (before ?? STARTED_AT));
       const v: ReplyVerdict = button
-        ? button === 'yes'
-          ? { kind: 'yes', items: 'all' }
+        ? button.answer === 'yes'
+          ? { kind: 'yes', items: button.items }
           : { kind: 'no' }
         : await judgeReply(text, items, this.harvSaid.get(tabId), fresh);
-      if (v.kind === 'unclear' || (mid && v.kind === 'other'))
+      if (v.kind === 'unclear' || (mid && v.kind === 'other')) {
+        // The dashboard shows Yes / No for the steps held since the user's last message: these still wait.
+        for (const i of items) this.hooks.notice(tabId, i.line ?? `Held, waiting for your yes: #${i.n} ${i.summary} · Still waiting.`);
         return `[Still held, waiting for the user's yes: ${list(items)}. Their message didn't clearly answer it: ask once more, briefly, unless it's done another way by now.]\n\n`;
+      }
       this.held.delete(tabId);
       this.saveHeld(tabId);
       if (v.kind === 'other')
@@ -782,22 +792,10 @@ export class SafetyGate {
     }
     // One monitor (the user's pick, else the smallest): looking is limited to it, and acting on
     // another one needs the user's message to name it ("on the left monitor").
-    const area = isDesktopTool(tool) && verdict.tier !== 'blocked' ? this.hooks.desktopArea?.() : null;
-    const oneMonitor = area && area.count > 1 && !namesAMonitor(turn) ? area : null;
-    // Windows Harv opens land on the main monitor; the launcher moves them onto his (the user's report note, 2026-11-19).
-    if (APP_TOOL.test(tool) && verdict.tier !== 'blocked') this.hooks.desktopPin?.(oneMonitor);
-    let looksAt: Record<string, unknown> | undefined;
-    if (oneMonitor) {
-      const away = pointsOf(input).find((p) => !contains(oneMonitor, p));
-      if (away) {
-        return refuse(
-          `(${away.join(', ')}) is on another monitor than the ${oneMonitor.label} one Harv works on.`,
-          `Work on the ${oneMonitor.label} monitor (region [${oneMonitor.region.join(', ')}]): find what you need there (move a window there with App mode resize if it's elsewhere), or ask the user whether you may use the other monitor. Only their message naming it ("on the left monitor") lets you.`,
-        );
-      }
-      if (/__(Snapshot|Screenshot)$/.test(tool) && input.region == null && input.display == null)
-        looksAt = { ...input, region: oneMonitor.region };
-    }
+    const { area, away, looksAt } = isDesktopTool(tool) && verdict.tier !== 'blocked' ? this.onMonitor(tool, input, turn) : { area: null };
+    if (away) return refuse(...away);
+    // Harv himself is on the desktop now: the view's end or its idle timer doesn't take his pill away.
+    if (isDesktopTool(tool)) this.viewOn = null;
     // Ask first (the user's rules, 2026-11-11): what can't be undone, sending nobody asked for, a risky
     // desktop step. Held in the chat, not on a card: Harv finishes the rest and asks in plain words; the
     // user's yes in their next message lets exactly that call through. Their outright request is the yes.
@@ -894,7 +892,112 @@ export class SafetyGate {
       return allow();
     }
 
-    // format_drive: its card names the drive; the user decides.
+    return this.driveCard(tabId, tool, input, verdict, id, at, signal);
+  }
+
+  /** Harv keeps to one monitor: looking is limited to it, a point on another one is refused, new windows go there. */
+  private onMonitor(
+    tool: string,
+    input: Record<string, unknown>,
+    turn: string,
+  ): { area: WorkArea | null; away?: [string, string]; looksAt?: Record<string, unknown> } {
+    const area = this.hooks.desktopArea?.() ?? null;
+    const oneMonitor = area && area.count > 1 && !namesAnotherMonitor(turn, area) ? area : null;
+    // Windows Harv opens land on the main monitor; the launcher moves them onto his (the user's report note, 2026-11-19),
+    // also those a click or key of his opens (2026-12-27).
+    if (!/__(Snapshot|Screenshot|DisplayInventory|Wait|WaitFor)$/.test(tool)) this.hooks.desktopPin?.(oneMonitor);
+    if (!oneMonitor) return { area };
+    const away = pointsOf(input).find((p) => !contains(oneMonitor, p));
+    if (away)
+      return {
+        area,
+        away: [
+          `(${away.join(', ')}) is on another monitor than the ${oneMonitor.label} one Harv works on.`,
+          `Work on the ${oneMonitor.label} monitor (region [${oneMonitor.region.join(', ')}]): find what you need there (move a window there with App mode resize if it's elsewhere), or ask the user whether you may use the other monitor. Only their message naming it ("on the left monitor") lets you.`,
+        ],
+      };
+    const looks = /__(Snapshot|Screenshot)$/.test(tool) && input.region == null && input.display == null;
+    return { area, ...(looks ? { looksAt: { ...input, region: oneMonitor.region } } : {}) };
+  }
+
+  /**
+   * A desktop step of the chat's Claude Code view (scripts/claude-desktop.mjs). Whether it may run is Claude Code's
+   * own question there (the user, 2026-12-25); Harv adds what he shows and keeps to in his own chats: the pill with
+   * STOP, his monitor, and stepping aside for a look. `said`: the user's last message there.
+   */
+  async viewDesktop(
+    tabId: string,
+    tool: string,
+    input: Record<string, unknown>,
+    said?: { text: string; at: number },
+  ): Promise<{ deny?: string; updated?: Record<string, unknown> }> {
+    if (!isDesktopTool(tool)) return {};
+    const verdict = classify(tool, input, this.contextOf(tabId));
+    if (verdict.tier === 'blocked') return { deny: verdict.reason };
+    if (said) this.heardAt.set(tabId, said.at);
+    const { area, away, looksAt } = this.onMonitor(tool, input, said?.text ?? '');
+    if (away) return { deny: away.join(' ') };
+    if (looksAtScreen(tool, input)) await this.stepAside(tabId, area);
+    else if (actsOnDesktop(tool, input)) this.takeOver(tabId, verdict.summary, pointsOf(input)[0], area);
+    else this.grant(tabId);
+    // Esc there ends its turn without a word to Harv: the pill goes when nothing more comes.
+    clearTimeout(this.viewIdle);
+    this.viewOn = tabId;
+    this.viewIdle = setTimeout(() => this.viewDesktopDone(tabId), VIEW_IDLE_MS);
+    this.viewIdle.unref?.();
+    return looksAt ? { updated: looksAt } : {};
+  }
+
+  /** The view's turn ended, or STOP was pressed: it is off the desktop. True when it was on it. */
+  viewDesktopDone(tabId: string): boolean {
+    if (this.viewOn !== tabId) return false;
+    clearTimeout(this.viewIdle);
+    this.viewOn = null;
+    this.release(tabId);
+    return true;
+  }
+
+  /** format_drive from the Claude Code view: the same card in the chat, then `format`; the action log says how it ended. */
+  async viewDrive(tabId: string, input: Record<string, unknown>, signal: AbortSignal, format: () => Promise<string>): Promise<string> {
+    const id = `view-${randomUUID()}`;
+    const at = Date.now();
+    const verdict = classify(FORMAT_DRIVE, input, this.contextOf(tabId));
+    const blocked = verdict.tier === 'blocked';
+    const status = blocked ? 'blocked' : 'pending';
+    this.actions.add({
+      id,
+      tabId,
+      at,
+      tool: FORMAT_DRIVE,
+      tier: verdict.tier,
+      summary: verdict.summary,
+      reason: verdict.reason,
+      status,
+      input,
+    });
+    if (blocked) return verdict.reason;
+    const out = decisionOf(await this.driveCard(tabId, FORMAT_DRIVE, input, verdict, id, at, signal));
+    if (out?.permissionDecision !== 'allow') return out?.permissionDecisionReason ?? 'The user said no.';
+    try {
+      const said = await format();
+      this.finish(id, 'done', said);
+      return said;
+    } catch (err) {
+      this.finish(id, 'failed', (err as Error).message);
+      throw err;
+    }
+  }
+
+  /** format_drive's card names the drive; the user decides. */
+  private async driveCard(
+    tabId: string,
+    tool: string,
+    input: Record<string, unknown>,
+    verdict: Verdict,
+    id: string,
+    at: number,
+    signal: AbortSignal,
+  ): Promise<HookJSONOutput> {
     const approval: ApprovalRequest = {
       id,
       tabId,
@@ -1073,7 +1176,7 @@ export class SafetyGate {
   private async watchLaunch(tool: string, input: Record<string, unknown>, turn: string): Promise<void> {
     if (!this.hooks.desktopWatch || !SHELL_TOOLS.includes(tool) || !launchesProgram(String(input.command ?? ''))) return;
     const area = this.hooks.desktopArea?.();
-    if (!area || area.count < 2 || namesAMonitor(turn)) return;
+    if (!area || area.count < 2 || namesAnotherMonitor(turn, area)) return;
     await this.hooks.desktopWatch(area).catch(() => {});
   }
 
@@ -1110,6 +1213,11 @@ export class SafetyGate {
   /** The user typed this chat's running turn (not a schedule, a background turn or a hand-off). */
   typedTurn(tabId: string): boolean {
     return !this.unattended(tabId);
+  }
+
+  /** The user themself started this chat's running turn (not the scheduler, another chat or Claude on its own). */
+  askedByUser(tabId: string): boolean {
+    return !this.unattended(tabId) && this.userTurn.get(tabId) !== false;
   }
 
   /**
@@ -1160,7 +1268,7 @@ export class SafetyGate {
     }
     if (tabId && SHELL_TOOLS.includes(tool) && typeof input.command === 'string') {
       // What this step left running (in the background, or the whole command with run_in_background).
-      const shell = tool === 'PowerShell' || (tool === TERMINAL_RUN && IS_WINDOWS) ? 'powershell' : 'bash';
+      const shell = shellOf(tool);
       const lines = startedLines(runningText(input.command, { shell }), input.run_in_background === true);
       if (lines.length) this.started.set(tabId, [...(this.started.get(tabId) ?? []), ...lines].slice(-30));
     }
@@ -1170,7 +1278,7 @@ export class SafetyGate {
 
   failed(id: string, error: string, interrupted?: boolean): void {
     // The connection dropped before anything ran there: the yes still stands for the retry
-    // (the debloat chat: a reset ssh needed a second yes for the same check).
+    // (a real chat: a reset ssh needed a second yes for the same check).
     const spent = this.spent.get(id);
     if (spent && !interrupted && CONNECTION_FAILED.test(error)) {
       const grants = this.grants.get(spent.tabId) ?? new Set<string>();

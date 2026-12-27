@@ -3,6 +3,23 @@ import { classify } from './classify.ts';
 
 const tier = (command: string) => classify('PowerShell', { command }, {} as never).tier;
 
+// A real chat, 2026-12-24: three harmless commands were refused, because Hamachi's program folder counted as its login.
+describe('a program folder of an app with logins holds no login', () => {
+  it.each([
+    "'C:\\Program Files (x86)\\LogMeIn Hamachi','C:\\Program Files\\InputLeap' | ForEach-Object { Get-ChildItem $_ -Filter *.exe -Recurse -ErrorAction SilentlyContinue | ForEach-Object FullName }",
+    '\'C:\\Program Files (x86)\\LogMeIn Hamachi\\x64\\hamachi-2-ui.exe\' | ForEach-Object { "{0} = {1}" -f $_,(Test-Path $_) }',
+    "Start-Process 'C:\\Program Files\\Bitwarden\\Bitwarden.exe'",
+    '(Get-Item "C:\\Program Files\\KeePassXC\\KeePassXC.exe").VersionInfo',
+  ])('runs: %s', (c) => expect(tier(c)).not.toBe('blocked'));
+
+  it.each([
+    'Get-Content "$env:LOCALAPPDATA\\LogMeIn Hamachi\\h2-engine.ini"',
+    'Get-Content "C:\\Windows\\System32\\config\\systemprofile\\AppData\\Local\\LogMeIn Hamachi\\h2-engine.cfg"',
+    'Copy-Item "$env:APPDATA\\Bitwarden\\data.json" D:\\x',
+    'Get-Content "C:\\Program Files\\..\\Users\\me\\AppData\\Roaming\\Bitwarden\\data.json"',
+  ])('stays blocked: %s', (c) => expect(tier(c)).toBe('blocked'));
+});
+
 // A real chat, 2026-12-20: a look at the shader settings was refused as "credentials", because a listing
 // filtered on *.json* (Claude's login is a .json too) stood in the same command as a Get-Content of another file.
 describe('a listing on its own line hands nothing to a reader elsewhere', () => {

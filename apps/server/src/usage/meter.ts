@@ -18,6 +18,8 @@ const PER_USD = 6;
 const ESTIMATE_MAX = 99;
 /** How often the dashboard gets a new estimate, at most. */
 const ESTIMATE_EVERY_MS = 2000;
+/** Claude Code counts as working this long after its last step (one long command writes nothing meanwhile). */
+const ELSEWHERE_MS = 90 * 1000;
 /** A turn in this window counts as chatting. */
 const ACTIVE_WINDOW_MS = 10 * 60 * 1000;
 /** The quickest a turn's end can trigger another `/usage` (each one starts a Claude Code process for ~1 s). */
@@ -155,6 +157,8 @@ export class UsageMeter {
   private soon: NodeJS.Timeout | null = null;
   private resumeTimer: NodeJS.Timeout | null = null;
   private lastActivity = 0;
+  /** When a Claude Code view last used the plan (usedElsewhere). */
+  private elsewhereAt = 0;
   /** The chats replying right now, and since when (one that never said it ended stops counting after an hour). */
   private replying = new Map<string, number>();
   private get replyingNow(): number {
@@ -210,12 +214,24 @@ export class UsageMeter {
   private schedule() {
     if (this.poll) clearTimeout(this.poll);
     const active = Date.now() - this.lastActivity < ACTIVE_WINDOW_MS;
-    const wait = this.replyingNow > 0 ? BUSY_POLL_MS : active ? ACTIVE_POLL_MS : IDLE_POLL_MS;
+    const wait =
+      this.replyingNow > 0 || Date.now() - this.elsewhereAt < ELSEWHERE_MS ? BUSY_POLL_MS : active ? ACTIVE_POLL_MS : IDLE_POLL_MS;
     this.poll = setTimeout(() => {
       void this.refresh();
       this.schedule();
     }, wait);
     this.poll.unref?.();
+  }
+
+  /**
+   * The plan is being used outside Harv's own replies (a chat's Claude Code view wrote to its conversation): look
+   * as often as during a reply. The panel stood still for up to 10 minutes while the user worked there (2026-12-24).
+   */
+  usedElsewhere(now = Date.now()): void {
+    const was = now - this.elsewhereAt < ELSEWHERE_MS;
+    this.elsewhereAt = this.lastActivity = now;
+    // Only when it starts: a timer set again at every step would never run out.
+    if (!was && this.poll) this.schedule();
   }
 
   /** A turn began: the user is chatting, so check more often (every 30 s while it runs). */

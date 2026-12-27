@@ -18,13 +18,14 @@ import { HELP, parseCommand } from '../lib/commands.ts';
 import { useCatalog, useSettings } from '../lib/useHarvSocket.ts';
 import { chat, getChatState, SETTINGS_TAB, startQuestions, tabTitle, useChat } from '../lib/chatStore.ts';
 import { useSafety } from '../lib/safetyStore.ts';
-import { groupLines, heldWaiting, isHeld } from '../lib/turns.ts';
+import { groupLines, heldSteps, heldWaiting, isHeld } from '../lib/turns.ts';
 import { followsAfterScroll, USER_SCROLL_MS } from '../lib/stick.ts';
 import { ApprovalCard } from './ApprovalCard.tsx';
 import { PreviewPane } from './chat/PreviewPane.tsx';
 import { usePreviews } from '../lib/preview.ts';
 import { SettingsView } from './SettingsView.tsx';
 import { BrowserView } from './tools/BrowserView.tsx';
+import { HeldDock } from './chat/HeldDock.tsx';
 import { StartChoice } from './StartChoice.tsx';
 import { StatusLine } from './StatusLine.tsx';
 import { TaskStrip } from './TaskStrip.tsx';
@@ -68,33 +69,6 @@ function useWidth(ref: RefObject<HTMLElement | null>, again: unknown): number {
   return width;
 }
 
-/**
- * Yes / No under the steps Harv holds for the user's yes (the user's report note, 2026-11-18): one click
- * answers every step waiting, like typing "yes" or "no"; a reply in their own words still works.
- */
-function HeldAnswer({ tabId, count }: { tabId: string; count: number }) {
-  if (count === 0) return null;
-  return (
-    <div className="flex animate-fade-in flex-wrap items-center gap-2 pl-2.5 text-xs" data-held-answer>
-      <button
-        type="button"
-        onClick={() => chat.answerHeld(tabId, 'yes')}
-        className="cursor-pointer rounded border border-warn/60 bg-warn/10 px-3 py-0.5 text-warn hover:bg-warn/20"
-      >
-        {count > 1 ? `Yes to all ${count}` : 'Yes'}
-      </button>
-      <button
-        type="button"
-        onClick={() => chat.answerHeld(tabId, 'no')}
-        className="cursor-pointer rounded border border-line px-3 py-0.5 text-muted hover:bg-white/5 hover:text-ink"
-      >
-        No
-      </button>
-      <span className="text-faint">or answer in your own words</span>
-    </div>
-  );
-}
-
 export function ChatPanel() {
   const { tabs: allTabs, activeId, settingsOpen, views, tools, hydrated } = useChat();
   // Nothing until the saved chats are here: the starter tab only flashed "New chat" before them.
@@ -133,6 +107,8 @@ export function ChatPanel() {
   // "Try harder" sits on the newest reply, once the tab is idle.
   const lastReplyId = active?.lines.findLast((l) => l.kind === 'harv' && l.tag)?.id;
   const lastYouAt = active?.lines.findLast((l) => l.kind === 'you')?.at ?? 0;
+  // Steps waiting for a yes, docked on the command line once the reply is over.
+  const held = active && hydrated && !active.busy ? heldSteps(active.lines) : [];
   // Cheap (one pass); the lines themselves stay memoized, so typing doesn't re-render them.
   const shown = active ? groupLines(active.lines, active.busy, (ref) => (ref ? actions[ref] : undefined)) : [];
   // Chats from before Harv started continue; a quiet line offers a new session (not while a turn runs in them).
@@ -160,15 +136,14 @@ export function ChatPanel() {
     inputRef.current?.focus();
   };
   // ATTACH in the app: the system's own picker for files or folders (by path), or an uploaded copy.
-  const [attachMenu, setAttachMenu] = useState(false);
   const pickFromPc = async (folders: boolean) => {
-    setAttachMenu(false);
     const picked = await desktop.pickPaths(folders).catch(() => []);
     const tabId = chat.ensureTab();
     for (const p of picked) addReference(tabId, p);
     inputRef.current?.focus();
   };
-  const openAttach = () => (inApp ? setAttachMenu((open) => !open) : fileInputRef.current?.click());
+  // Straight to the system's file window, no menu first (the user, 2026-12-24); the right mouse button picks a folder.
+  const openAttach = () => (inApp ? void pickFromPc(false) : fileInputRef.current?.click());
   const pickCommand = (name: string) => {
     setDraft(`/${name} `);
     setMenuIndex(0);
@@ -213,19 +188,6 @@ export function ChatPanel() {
     requestAnimationFrame(() => inputRef.current?.setSelectionRange(text.length, text.length));
     return true;
   };
-
-  // Esc closes the ATTACH menu wherever the focus is (it closed only on blur, and Esc-to-stop waits while
-  // a menu is open, so Esc did nothing at all: the full review, U14). The next Esc stops the reply.
-  useEffect(() => {
-    if (!attachMenu) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return;
-      e.preventDefault();
-      setAttachMenu(false);
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [attachMenu]);
 
   // Esc is the stop hotkey: it halts the active tab and denies its waiting cards (format_drive, a question, a plan).
   useEffect(() => {
@@ -782,12 +744,12 @@ export function ChatPanel() {
                       head={s.head}
                       look={s.look}
                       waits={isHeld(s.line) && s.line.at > lastYouAt}
+                      docked={held.length > 0 && isHeld(s.line) && s.line.at > lastYouAt}
                       onHarder={!active.busy && s.line.id === lastReplyId ? () => chat.harder(active.id) : undefined}
                     />
                   ),
                 )
               )}
-              {active && hydrated && !active.busy && <HeldAnswer tabId={active.id} count={heldWaiting(active.lines)} />}
               {waiting.map((a) => (
                 <ApprovalCard key={a.id} approval={a} />
               ))}
@@ -911,6 +873,9 @@ export function ChatPanel() {
           </div>
         )}
 
+        {!nonChat && active && held.length > 0 && (
+          <HeldDock key={`${active.id}:${held.map((h) => h.n).join()}`} tabId={active.id} steps={held} />
+        )}
         {!nonChat && (
           <form
             onSubmit={send}
@@ -1019,9 +984,11 @@ export function ChatPanel() {
                   ? inputWidth >= 400
                     ? 'next message · Harv reads it at his next step'
                     : 'next message'
-                  : inputWidth >= 270
-                    ? 'ask anything · / for commands'
-                    : 'ask anything'
+                  : held.length > 0
+                    ? 'or answer in your own words'
+                    : inputWidth >= 270
+                      ? 'ask anything · / for commands'
+                      : 'ask anything'
               }
               title={`${sendKey === 'enter' ? 'Enter sends, Shift+Enter' : 'Ctrl+Enter sends, Enter'} makes a new line. ↑/↓ earlier messages, Esc stops a reply, Esc Esc clears the line, Shift+Tab plan mode. /help lists the commands.`}
               className="max-h-40 min-h-11 min-w-0 flex-1 resize-none overflow-y-hidden bg-transparent py-3 text-sm leading-5 outline-none placeholder:text-faint"
@@ -1037,41 +1004,18 @@ export function ChatPanel() {
               }}
             />
             <div className="relative">
-              {attachMenu && (
-                <div
-                  role="menu"
-                  aria-label="Attach"
-                  className="absolute right-0 bottom-full z-30 mb-1 flex w-56 flex-col rounded-xl border border-[rgb(220_232_245/0.18)] bg-[rgb(16_24_34/0.96)] py-1 text-xs shadow-[0_12px_32px_rgb(0_0_0/0.4)]"
-                >
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void pickFromPc(false)}
-                    className="cursor-pointer px-3 py-1.5 text-left hover:bg-white/10"
-                  >
-                    Files…
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => void pickFromPc(true)}
-                    className="cursor-pointer px-3 py-1.5 text-left hover:bg-white/10"
-                  >
-                    Folder…
-                  </button>
-                </div>
-              )}
               <button
                 type="button"
                 onClick={openAttach}
-                onBlur={(e) => {
-                  if (!e.currentTarget.parentElement?.contains(e.relatedTarget as Node | null)) setAttachMenu(false);
+                onContextMenu={(e) => {
+                  if (!inApp) return;
+                  e.preventDefault();
+                  void pickFromPc(true);
                 }}
                 aria-label="Attach"
-                aria-expanded={inApp ? attachMenu : undefined}
                 title={
                   inApp
-                    ? 'Attach files or folders (or type @ in the line)'
+                    ? 'Attach files (right-click: a folder; or drop them here, or type @ in the line)'
                     : 'Attach files (or drop them on the chat, or paste a screenshot); type @ to point Harv at a file or folder by path'
                 }
                 className={`cursor-pointer rounded-[10px] border border-[rgb(220_232_245/0.2)] hover:bg-white/10 ${`${BAR_BUTTON} px-3 text-muted hover:text-ink`}`}

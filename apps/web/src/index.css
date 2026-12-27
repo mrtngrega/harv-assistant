@@ -155,8 +155,10 @@
 }
 
 /* Stats bars slide to each new value, except on a battery (see Bar in components/stats/parts.tsx). */
+/* In ten steps, not a frame per screen refresh: every frame redraws the frosted glass, and at 180 Hz that kept
+   the app's GPU process at ~16% of a core with Harv idle and in sight (2026-12-27). */
 .bar-slide {
-  transition: transform 0.7s ease-out;
+  transition: transform 0.5s steps(10, end);
 }
 .battery .bar-slide {
   transition: none;

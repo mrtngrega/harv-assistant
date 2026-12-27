@@ -1,11 +1,34 @@
 import type { ActionEntry } from '@harv/shared';
 import { describe, expect, it } from 'vitest';
 import type { Line } from './chatStore.ts';
-import { activityOf, groupLines, plainTool } from './turns.ts';
+import { activityOf, groupLines, HELD_PREFIX, heldSteps, plainTool } from './turns.ts';
 
 let n = 0;
 const L = (kind: Line['kind'], text: string, extra: Partial<Line> = {}): Line => ({ id: `l${++n}`, kind, text, at: n * 1000, ...extra });
 const none = () => undefined;
+
+describe('heldSteps', () => {
+  it("reads the gate's lines: title, why and the exact command", () => {
+    const lines = [
+      L('notice', `${HELD_PREFIX} #1 Old one · Answered.`),
+      L('you', 'go'),
+      L(
+        'notice',
+        `${HELD_PREFIX} #1 Remove a · b · Uninstalls software. Asked first: it can't simply be undone.\nwinget uninstall a\necho x`,
+      ),
+      L('harv', 'Two steps wait.'),
+      L('notice', `${HELD_PREFIX} #2 Send the mail · Sends data.`),
+      // Said again: still one row.
+      L('notice', `${HELD_PREFIX} #2 Send the mail · Sends data.`),
+    ];
+    expect(heldSteps(lines)).toEqual([
+      { n: 1, title: 'Remove a · b', why: "Uninstalls software. It can't simply be undone.", command: 'winget uninstall a\necho x' },
+      { n: 2, title: 'Send the mail', why: 'Sends data.' },
+    ]);
+    // A line from before the change has no separator.
+    expect(heldSteps([L('notice', `${HELD_PREFIX} #3 Uninstall Steam. It can't be undone.`)])[0]).toMatchObject({ n: 3, why: '' });
+  });
+});
 
 describe('groupLines', () => {
   it('folds a finished turn’s steps into one row and shows one header per reply', () => {

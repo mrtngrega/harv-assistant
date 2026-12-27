@@ -121,11 +121,11 @@ export function ThreadBars({ loads }: { loads: number[] }) {
   );
 }
 
+/** Jumps, never slides: among 16 threads one moves far nearly every second, so the row would animate all the time. */
 function ThreadBar({ load }: { load: number }) {
-  const slide = useSlide(load);
   return (
     <div
-      className={`h-full flex-1 origin-bottom rounded-[2px] will-change-transform ${slide ? 'bar-slide' : ''}`}
+      className="h-full flex-1 origin-bottom rounded-[2px]"
       style={{ transform: `scaleY(${Math.max(4, load) / 100})`, background: barColor(load), opacity: 0.85 }}
     />
   );

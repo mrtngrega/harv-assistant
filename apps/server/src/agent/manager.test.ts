@@ -1,3 +1,4 @@
+import { asksFresh } from './commands.ts';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -141,7 +142,7 @@ vi.mock('../safety/judge.ts', async (actual) => ({
   askedOutright: vi.fn(async () => false),
 }));
 
-const { ChatManager, ideaLine, lastTaggedRun, SPOKEN_ADDITION, unnamed } = await import('./manager.ts');
+const { ChatManager, HABITS_NOTE, ideaLine, lastTaggedRun, SPOKEN_ADDITION, unnamed } = await import('./manager.ts');
 const { SafetyGate } = await import('../safety/gate.ts');
 const { ActionStore } = await import('../store/actions.ts');
 const { ChatStore } = await import('../store/chats.ts');
@@ -785,6 +786,70 @@ describe('/fresh', () => {
     await chats.send('h', '/fresh', 'sonnet', 'medium');
     expect(gate.unattended('h')).toBe(false);
     old.finish();
+  });
+
+  type Tools = { chatMode(tab: string): { models: { command(tab: string, command: string): { text: string; ok: boolean } } } };
+  const runFor = (chats: unknown, tab: string, command: string) => (chats as Tools).chatMode(tab).models.command(tab, command);
+
+  it('runs a command the user asked Harv for, when his reply ends (their report note, 2026-12-27)', async () => {
+    const { chats, store, notices } = setup();
+    await chats.send('r', 'im done here, save it all and start over fresh yk', 'sonnet', 'high');
+    const old = FakeSession.all.get('r')!;
+    old.hooks.onSessionId('session-r');
+    expect(runFor(chats, 'r', '/fresh')).toMatchObject({ ok: true });
+    expect(old.sent).toHaveLength(1); // not before the reply is over
+    old.reply('Sure, moving this to a fresh session.');
+    old.finish();
+    await settle();
+    expect(notices('r')).toContain('Harv runs /fresh');
+    expect(String(old.sent.at(-1)!.content)).toContain('[/fresh');
+    old.reply('The handoff.');
+    old.finish();
+    await settle();
+    expect(store.snapshot('r')!.lines.at(-1)).toMatchObject({ text: expect.stringContaining('— fresh session —') });
+    expect(old.sent).toHaveLength(2); // once
+  });
+
+  it('runs no command after Stop, none nobody asked for, and none that is only on the screen', async () => {
+    const { chats } = setup();
+    await chats.send('q', 'do the fresh thing', 'sonnet', 'high');
+    const s = FakeSession.all.get('q')!;
+    s.hooks.onSessionId('session-q');
+    for (const c of ['/rewind', '/new', '/btw hi', '/report x', '/model opus', '/extra-usage', '/nonsense', 'fresh'])
+      expect(runFor(chats, 'q', c).ok, c).toBe(false);
+    s.finish();
+    await settle();
+    expect(s.sent).toHaveLength(1);
+    // Between turns, or in one Claude started by itself, nobody is asking.
+    expect(runFor(chats, 'q', '/fresh')).toMatchObject({ ok: false, text: expect.stringContaining('Only when the user asks') });
+  });
+
+  it('takes "do the fresh routine" as /fresh, and leaves longer wishes to Harv', async () => {
+    for (const t of ['fresh routine', 'do the fresh routine', 'ok, run the fresh routine now.']) expect(asksFresh(t), t).toBe(true);
+    for (const t of [
+      'what does the fresh routine do',
+      'do the fresh routine and then fix the bug',
+      'a fresh start',
+      "don't do the fresh routine",
+    ])
+      expect(asksFresh(t), t).toBe(false);
+  });
+
+  it('puts the two habits in front of what the user sends, not of a command or a scheduled task (2026-12-27)', async () => {
+    const { chats } = setup();
+    const gate = (chats as unknown as { gate: { sayFirst: boolean; askedByUser(tab: string): boolean } }).gate;
+    gate.sayFirst = true;
+    await chats.send('n', 'what is new with the radio', 'sonnet', 'high');
+    const s = FakeSession.all.get('n')!;
+    expect(String(s.sent[0]!.content).startsWith(HABITS_NOTE)).toBe(true);
+    expect(String(s.sent[0]!.content).endsWith('what is new with the radio')).toBe(true);
+    s.hooks.onSessionId('session-n');
+    s.finish();
+    await settle();
+    gate.askedByUser = () => false; // a scheduled task, another chat's hand-off
+    await chats.send('n', 'and now', 'sonnet', 'high');
+    expect(String(s.sent[1]!.content)).not.toContain(HABITS_NOTE);
+    s.finish();
   });
 
   it('says a chat without a session is already fresh', async () => {

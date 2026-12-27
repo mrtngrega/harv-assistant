@@ -247,6 +247,31 @@ describe('usage warnings and refresh pace', () => {
     expect(events.onWarning).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'weekly', threshold: 75 }));
   });
 
+  // The report note of 2026-12-24: the panel stood still while the user worked in Claude Code inside Harv.
+  it('looks as often as during a reply while a Claude Code view works, and calms down after', async () => {
+    vi.useFakeTimers();
+    try {
+      const fetch = vi.fn(async () => report(10, 10));
+      const { meter } = newMeter(fetch);
+      meter.start();
+      await vi.advanceTimersByTimeAsync(5 * 60_000);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      // Three minutes of work, seen every 10 s.
+      for (let i = 0; i < 18; i++) {
+        meter.usedElsewhere();
+        await vi.advanceTimersByTimeAsync(10_000);
+      }
+      const during = fetch.mock.calls.length;
+      expect(during).toBeGreaterThanOrEqual(6);
+      await vi.advanceTimersByTimeAsync(60 * 60_000);
+      const perHour = fetch.mock.calls.length - during;
+      expect(perHour).toBeLessThan(20);
+      meter.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('stays quiet about marks already passed when Harv starts', async () => {
     let percent = 82;
     const { meter, events } = newMeter(async () => report(percent, 10));

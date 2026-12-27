@@ -32,6 +32,12 @@ const METER_LOG_KEEP_MS = 30 * DAY_MS;
 /** The cost guide reads this many days back. */
 const GUIDE_DAYS = 14;
 /**
+ * Times when Anthropic counted usage at another weight (the 2026 holidays: half, on every paid plan). Their meter readings
+ * would make every later estimate too low, so the rate comes from the readings around them. End = when it is over.
+ */
+const USAGE_WEIGHTS = [{ from: Date.parse('2026-12-21T19:00:00Z'), to: Date.parse('2027-01-04T00:00:00Z'), weight: 0.5 }];
+const weightAt = (at: number) => USAGE_WEIGHTS.find((w) => at >= w.from && at < w.to);
+/**
  * A window's reset time to the nearest 10 minutes: Claude gives it a few ms different in every reading, so
  * each one counted as a window of its own and the cost guide had almost nothing to measure (2026-12-03).
  */
@@ -57,6 +63,8 @@ function quantile(xs: number[], q: number): number {
 export interface CostGuide {
   /** How many % of the 5-hour session one notional dollar moved the meter (undefined until enough windows). */
   sessionPerUsd?: number;
+  /** Usage counts at another weight now (0.5: half), until then; the rates here already include it. */
+  weight?: { weight: number; until: number };
   /** The same for the weekly all-models meter. */
   weeklyPerUsd?: number;
   /** How many stretches of the session meter the rate came from. */
@@ -221,11 +229,15 @@ export class RouteStore {
    */
   costGuide(now = Date.now()): CostGuide {
     const since = now - GUIDE_DAYS * DAY_MS;
+    // Two weeks of normal readings: the days at another weight don't count, so it looks back that much further.
+    const special = USAGE_WEIGHTS.reduce((ms, w) => ms + Math.max(0, Math.min(now, w.to) - Math.max(since, w.from)), 0);
+    const rateSince = since - special;
     const costs = this.db.prepare('SELECT SUM(cost_usd) AS usd FROM routes WHERE at >= ? AND at <= ? AND cost_usd IS NOT NULL');
     const rate = (kind: string, windowOf: (r: { at: number; resetsAt: number | null }) => string) => {
       const rows = this.db
         .prepare('SELECT at, percent, resets_at AS resetsAt FROM meter_log WHERE kind = ? AND at >= ? ORDER BY at')
-        .all(kind, since) as { at: number; percent: number; resetsAt: number | null }[];
+        .all(kind, rateSince)
+        .filter((r) => !weightAt((r as { at: number }).at)) as { at: number; percent: number; resetsAt: number | null }[];
       const windows = new Map<string, { at: number; percent: number }[]>();
       for (const r of rows) windows.set(windowOf(r), [...(windows.get(windowOf(r)) ?? []), r]);
       const ratios: number[] = [];
@@ -237,7 +249,7 @@ export class RouteStore {
       }
       return ratios.length >= MIN_WINDOWS ? { perUsd: quantile(ratios, 0.25), windows: ratios.length } : undefined;
     };
-    const session = this.sessionRate(since);
+    const session = this.sessionRate(rateSince);
     const weekly = rate('weekly_all', (r) => `${resetOf(r.resetsAt)}:${Math.floor(r.at / DAY_MS)}`);
     const byModel = new Map<string, number[]>();
     const rows = this.db.prepare('SELECT model, effort, cost_usd AS usd FROM routes WHERE at >= ? AND cost_usd > 0').all(since) as {
@@ -256,7 +268,16 @@ export class RouteStore {
          WHERE at >= ? AND cost_usd > 0 AND steps > 0 GROUP BY 1 HAVING SUM(steps) >= ${MIN_STEPS} ORDER BY 2 DESC`,
       )
       .all(since) as CostGuide['perStep'];
-    return { sessionPerUsd: session?.perUsd, weeklyPerUsd: weekly?.perUsd, windows: session?.windows ?? 0, perReply, perStep };
+    const nowWeighs = weightAt(now);
+    const x = nowWeighs?.weight ?? 1;
+    return {
+      sessionPerUsd: session && session.perUsd * x,
+      weeklyPerUsd: weekly && weekly.perUsd * x,
+      windows: session?.windows ?? 0,
+      perReply,
+      perStep,
+      ...(nowWeighs ? { weight: { weight: x, until: nowWeighs.to } } : {}),
+    };
   }
 
   /**
@@ -268,7 +289,8 @@ export class RouteStore {
   private sessionRate(since: number): { perUsd: number; windows: number } | undefined {
     const readings = this.db
       .prepare("SELECT at, percent, resets_at AS resetsAt FROM meter_log WHERE kind = 'session' AND at >= ? ORDER BY at")
-      .all(since) as { at: number; percent: number; resetsAt: number | null }[];
+      .all(since)
+      .filter((r) => !weightAt((r as { at: number }).at)) as { at: number; percent: number; resetsAt: number | null }[];
     const replies = this.db.prepare('SELECT at, cost_usd AS usd FROM routes WHERE at >= ? AND cost_usd > 0 ORDER BY at').all(since) as {
       at: number;
       usd: number;

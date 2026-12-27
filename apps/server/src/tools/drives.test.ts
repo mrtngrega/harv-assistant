@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { describeTarget, formatSummary, parseLsblk, pickTarget, type Disk, type Target } from './drives.ts';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describeTarget, formatSummary, formatWorked, parseLsblk, pickTarget, WIN_FORMAT, type Disk, type Target } from './drives.ts';
 
 const disks: Disk[] = [
   { id: '2', name: 'WD Blue SN580 1TB', size: 1e12, usb: false, system: true, volumes: [{ id: 'C', size: 1e12, fs: 'NTFS' }] },
@@ -55,6 +59,58 @@ describe('format_drive picks only USB data drives', () => {
     expect(formatSummary({ drive: 'G:', disk_name: name, label: 'CAR' })).toBe(`ERASE G: (${name}) and format it EXFAT "CAR"`);
     expect(formatSummary({ drive: 'disk 4', disk_name: name, whole: true, filesystem: 'ntfs' })).toMatch(/^ERASE the WHOLE disk of disk 4/);
   });
+});
+
+// The real script against a made-up disk: Windows' disk commands are replaced by functions, nothing real is touched.
+describe.runIf(process.platform === 'win32')('erasing a whole disk on Windows', () => {
+  const run = (style: string, afterClear: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'harv-format-test-'));
+    try {
+      const stubs = `
+$script:diskStyle = '${style}'; $script:log = @()
+function Get-Disk { param($Number) [pscustomobject]@{ BusType='USB'; IsBoot=$false; IsSystem=$false; FriendlyName='STICK'; Size=31e9; IsOffline=$false; IsReadOnly=$false; PartitionStyle=$script:diskStyle } }
+function Clear-Disk { param($Number,[switch]$RemoveData,[switch]$RemoveOEM,$Confirm) $script:log += 'clear'; $script:diskStyle = '${afterClear}' }
+function Initialize-Disk { param($Number,$PartitionStyle) if ($script:diskStyle -ne 'RAW') { throw 'The disk has already been initialized.' }; $script:log += "init ${'$'}PartitionStyle"; $script:diskStyle = $PartitionStyle }
+function Set-Disk { param($Number,$PartitionStyle,$IsOffline,$IsReadOnly) $script:log += "set ${'$'}PartitionStyle"; $script:diskStyle = $PartitionStyle }
+function New-Partition { param($DiskNumber,[switch]$UseMaximumSize,[switch]$AssignDriveLetter) $script:log += "partition on ${'$'}($script:diskStyle)"; [pscustomobject]@{ DriveLetter='G' } }
+function Format-Volume { param($Partition,$FileSystem,$NewFileSystemLabel,$Confirm,[switch]$Force) $script:log += "format ${'$'}FileSystem" }
+`;
+      const [params, out, log, file] = ['params.json', 'out.txt', 'log.txt', 'test.ps1'].map((n) => join(dir, n)) as [
+        string,
+        string,
+        string,
+        string,
+      ];
+      writeFileSync(params, JSON.stringify({ disk: 4, name: 'STICK', size: 31e9, whole: true, fs: 'fat32', label: 'MUSIC' }));
+      const body = WIN_FORMAT.replace(/^param\(.*\)\n/, '');
+      writeFileSync(
+        file,
+        `param([string]$ParamFile, [string]$OutFile, [string]$LogFile)\n${stubs}\n${body}\n$script:log -join ', ' | Set-Content -LiteralPath $LogFile`,
+      );
+      execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', file, params, out, log], {
+        windowsHide: true,
+      });
+      return { result: readFileSync(out, 'utf8').trim(), steps: readFileSync(log, 'utf8').trim() };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('goes on when clearing leaves the stick set up as GPT (the Ubuntu installer, 2026-12-27)', () => {
+    expect(run('GPT', 'GPT')).toEqual({ result: 'ok G', steps: 'clear, set MBR, partition on MBR, format FAT32' });
+  }, 30_000);
+
+  it('sets a cleared or brand-new disk up, and leaves the right style alone', () => {
+    expect(run('GPT', 'RAW').steps).toBe('clear, init MBR, partition on MBR, format FAT32');
+    expect(run('RAW', 'RAW').steps).toBe('init MBR, partition on MBR, format FAT32');
+    expect(run('MBR', 'MBR').steps).toBe('clear, partition on MBR, format FAT32');
+  }, 60_000);
+});
+
+it('tells a finished format from a failed one, for the action log', () => {
+  expect(formatWorked('Done: formatted FAT32 "MUSIC", now G:.')).toBe(true);
+  expect(formatWorked('Formatting failed: The disk has already been initialized.')).toBe(false);
+  expect(formatWorked('The Windows admin prompt was declined, so nothing was formatted.')).toBe(false);
 });
 
 describe('format_drive on Linux', () => {

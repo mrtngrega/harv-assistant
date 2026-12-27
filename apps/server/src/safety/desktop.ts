@@ -369,16 +369,33 @@ export function pointsOf(input: Record<string, unknown>): [number, number][] {
   return out;
 }
 
-/**
- * The user's message names a monitor ("on the left monitor", "the main screen", "both displays",
- * "na ľavom monitore"): then Harv may work on any of them in this reply.
- */
-const NAMES_A_MONITOR = [
-  /(?<![\p{L}])(left|right|middle|main|primary|other|second|first|big(ger)?|large(r)?|small(er)?|both|all|each)\s+(monitor|screen|display)s?(?![\p{L}])/iu,
-  /(?<![\p{L}])(monitor|screen|display)\s*(#?\d)(?![\p{L}\d])/iu,
-  /(?<![\p{L}])(ľav|lav|prav|hlavn|druh|prv|veľk|velk|men[sš]|ob[ae]|obidv|v[sš]etk)\p{L}*\s+(monitor|obrazovk|displej)\p{L}*/iu,
+/** Monitors named in a message ("on the left monitor", "the main screen", "both displays", "na ľavom monitore"), by the word or number. */
+const EACH_MONITOR = [
+  /(?<![\p{L}])(left|right|middle|main|primary|other|second(?:ary)?|first|big(?:ger)?|large(?:r)?|small(?:er)?|both|all|each)\s+(?:monitor|screen|display)s?(?![\p{L}])/giu,
+  /(?<![\p{L}])(?:monitor|screen|display)\s*#?(\d)(?![\p{L}\d])/giu,
+  /(?<![\p{L}])(ľav|lav|prav|hlavn|druh|prv|veľk|velk|men[sš]|ob[ae]|obidv|v[sš]etk)\p{L}*\s+(?:monitor|obrazovk|displej)\p{L}*/giu,
 ];
-export const namesAMonitor = (message: string) => NAMES_A_MONITOR.some((re) => re.test(message));
+
+/**
+ * The message names a monitor that isn't Harv's own: then he may work there, and windows stay where they open.
+ * "Open it on the second monitor" means his when he works on the second one: taken as leave to use any, it
+ * switched the moving off and the app opened on the user's (2026-12-27).
+ */
+export function namesAnotherMonitor(message: string, own: WorkArea): boolean {
+  const second = !own.primary && own.count === 2;
+  return EACH_MONITOR.some((re) =>
+    [...message.matchAll(re)].some((m) => {
+      const word = m[1]!.toLowerCase();
+      if (/^(both|all|each|ob|v[sš]etk)/.test(word)) return true;
+      if (/^(left|ľav|lav)/.test(word)) return !/left/i.test(own.label);
+      if (/^(right|prav)/.test(word)) return !/right/i.test(own.label);
+      if (/^middle/.test(word)) return !/middle/i.test(own.label);
+      if (/^(main|primary|first|hlavn|prv|1)/.test(word)) return !own.primary;
+      if (/^(other|second|small|druh|men|2)/.test(word)) return !second;
+      return true;
+    }),
+  );
+}
 
 /**
  * A shell command that starts a program with a window: Start-Process (and its aliases), cmd's start,

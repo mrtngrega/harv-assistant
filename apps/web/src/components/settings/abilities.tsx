@@ -160,7 +160,8 @@ export interface DesktopStatus {
 
 /** Settings › Desktop control (Windows): chats may read the screen and use the mouse and keyboard (docs/PLAN.md §6t item 1). */
 export function DesktopControl() {
-  const { desktopControl, desktopScreen } = useSettings();
+  const { desktopControl, desktopScreen, adminRights } = useSettings();
+  const onWindows = useConnection().platform === 'windows';
   const [status, setStatus] = useState<DesktopStatus | null>(null);
   const load = () =>
     fetch('/api/desktop')
@@ -183,43 +184,55 @@ export function DesktopControl() {
       .then(setStatus)
       .catch(() => {});
   return (
-    <Sub title="Desktop control">
-      <Toggle
-        on={desktopControl}
-        label="Let Harv use my mouse and keyboard"
-        hint="Chats can read the screen, click, type and switch windows. When your message says what to do on the desktop, Harv just does it; a risky step you didn't ask for (sending, buying, deleting, a password field) waits in the chat for your yes. Scheduled tasks never can. Off by default."
-        onChange={(on) => updateSettings({ desktopControl: on })}
-      />
-      {desktopControl && !status.installed && (
-        <>
-          {status.needs && <Note>{status.needs}</Note>}
-          <div className="flex items-center gap-3">
-            <button type="button" className={BUTTON} disabled={status.installing} onClick={() => void install()}>
-              {status.installing ? 'Installing…' : 'Install'}
-            </button>
-            {status.error && <span className="text-xs text-warn">Install failed: {status.error}</span>}
-          </div>
-        </>
-      )}
-      {desktopControl && status.installed && <Note>Installed. Chats pick it up with their next message.</Note>}
-      {desktopControl && status.installed && (status.monitors?.length ?? 0) > 1 && (
-        <>
-          <Choice
-            label="Works on"
-            value={desktopScreen || status.monitors!.find((m) => m.work)?.device || ''}
-            options={status.monitors!.map((m) => ({ value: m.device, label: `${m.label.replace(' · main', '')} ${m.size}` }))}
-            onChange={(device) => {
-              updateSettings({ desktopScreen: device });
-              setStatus((s) => (s?.monitors ? { ...s, monitors: s.monitors.map((m) => ({ ...m, work: m.device === device })) } : s));
-            }}
+    <>
+      {onWindows && (
+        <Sub title="Administrator rights">
+          <Toggle
+            on={!!adminRights}
+            label="Let Harv use administrator rights on this PC"
+            hint="Harv can run commands as administrator and work in windows that run as administrator, like Disk Management. He only uses the rights for steps that need them, and still waits for your yes before a change you didn't ask for. If Windows is set to ask for permission, it asks you each time. Off by default."
+            onChange={(on) => updateSettings({ adminRights: on })}
           />
-          <Note>
-            Harv looks at and works on this monitor only (the smallest until you pick). It uses another one only when your message names it,
-            like “on the left monitor”.
-          </Note>
-        </>
+        </Sub>
       )}
-    </Sub>
+      <Sub title="Desktop control">
+        <Toggle
+          on={desktopControl}
+          label="Let Harv use my mouse and keyboard"
+          hint="Chats can read the screen, click, type and switch windows. When your message says what to do on the desktop, Harv just does it; a risky step you didn't ask for (sending, buying, deleting, a password field) waits in the chat for your yes. Scheduled tasks never can. Off by default."
+          onChange={(on) => updateSettings({ desktopControl: on })}
+        />
+        {desktopControl && !status.installed && (
+          <>
+            {status.needs && <Note>{status.needs}</Note>}
+            <div className="flex items-center gap-3">
+              <button type="button" className={BUTTON} disabled={status.installing} onClick={() => void install()}>
+                {status.installing ? 'Installing…' : 'Install'}
+              </button>
+              {status.error && <span className="text-xs text-warn">Install failed: {status.error}</span>}
+            </div>
+          </>
+        )}
+        {desktopControl && status.installed && <Note>Installed. Chats pick it up with their next message.</Note>}
+        {desktopControl && status.installed && (status.monitors?.length ?? 0) > 1 && (
+          <>
+            <Choice
+              label="Works on"
+              value={desktopScreen || status.monitors!.find((m) => m.work)?.device || ''}
+              options={status.monitors!.map((m) => ({ value: m.device, label: `${m.label.replace(' · main', '')} ${m.size}` }))}
+              onChange={(device) => {
+                updateSettings({ desktopScreen: device });
+                setStatus((s) => (s?.monitors ? { ...s, monitors: s.monitors.map((m) => ({ ...m, work: m.device === device })) } : s));
+              }}
+            />
+            <Note>
+              Harv looks at and works on this monitor only (the smallest until you pick). It uses another one only when your message names
+              it, like “on the left monitor”.
+            </Note>
+          </>
+        )}
+      </Sub>
+    </>
   );
 }
 

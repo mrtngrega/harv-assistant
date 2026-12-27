@@ -9,7 +9,7 @@ import {
   elementAt,
   launchesProgram,
   monitorLabel,
-  namesAMonitor,
+  namesAnotherMonitor,
   parseSnapshot,
   pointsOf,
   responseText,
@@ -144,7 +144,11 @@ describe('monitors', () => {
     expect(contains(right, [100, 100])).toBe(false);
   });
 
-  it('notices when the user names a monitor (English and Slovak), not a left click', () => {
+  it("notices when the user names a monitor that isn't Harv's (English and Slovak), not a left click", () => {
+    const main = { device: '1', primary: true, left: 0, top: 0, right: 2560, bottom: 1440 };
+    const side = { device: '2', primary: false, left: 2560, top: 147, right: 4480, bottom: 1227 };
+    const own = workArea([main, side])!;
+    expect(own.device).toBe('2');
     for (const said of [
       'do it on the left monitor',
       'use the main screen',
@@ -152,10 +156,28 @@ describe('monitors', () => {
       'on monitor 1',
       'na ľavom monitore',
       'na hlavnej obrazovke',
+      'move it from the second monitor to the main one, the main monitor',
     ])
-      expect(namesAMonitor(said)).toBe(true);
-    for (const said of ['left click the button', 'what is on my screen?', 'open Discord', 'take a screenshot'])
-      expect(namesAMonitor(said)).toBe(false);
+      expect(namesAnotherMonitor(said, own), said).toBe(true);
+    // His own, in any words, changes nothing: windows still go there (2026-12-27).
+    for (const said of [
+      'open it on the second monitor',
+      'open discord on your monitor, the secondary monitor',
+      'use the other screen',
+      'on the right monitor',
+      'the smaller display',
+      'on monitor 2',
+      'na druhom monitore',
+      'na pravej obrazovke',
+      'left click the button',
+      'what is on my screen?',
+      'open Discord',
+    ])
+      expect(namesAnotherMonitor(said, own), said).toBe(false);
+    // Harv works on the main one instead: "the second" is the user's.
+    const onMain = workArea([main, side], '1')!;
+    expect(namesAnotherMonitor('open it on the second monitor', onMain)).toBe(true);
+    expect(namesAnotherMonitor('open it on the main monitor', onMain)).toBe(false);
   });
 });
 

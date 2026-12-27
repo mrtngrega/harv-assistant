@@ -77,6 +77,29 @@ export function commandName(text: string): string | undefined {
   return /^\/([\w:.-]+)(\s|$)/.exec(text.trim())?.[1];
 }
 
+/** "Do the fresh routine", said as the whole message: the same as typing /fresh. Any other wording is Harv's to understand (run_command). */
+export const asksFresh = (text: string): boolean =>
+  /^(?:(?:ok(?:ay)?|please|now|harv)[,\s]+)*(?:(?:do|run|start|make)\s+)?(?:(?:the|a)\s+)?fresh\s+routine(?:\s+(?:now|please))?\s*[.!]*$/i.test(
+    text.trim(),
+  );
+
+/** The dashboard does these itself, on the user's screen: Harv can't run them. */
+const ON_SCREEN = new Set(['plan', 'rewind', 'attach', 'new', 'incognito', 'help']);
+
+/** Why Harv can't run this command for the user (run_command); undefined when he can. */
+export function cannotRun(command: string, known: (name: string) => boolean): string | undefined {
+  const name = commandName(command)?.toLowerCase();
+  if (!name) return 'That is no slash command: write it as the user would type it, like "/fresh".';
+  if (name === 'fresh') return undefined;
+  if (name === 'btw') return 'A side question needs no command: just answer it.';
+  if (name === 'report') return 'Use report_note for that.';
+  if (name === 'model' || name === 'effort') return 'Use set_model for that.';
+  if (ON_SCREEN.has(name)) return `/${name} works only from the user's own command line: ask them to type it.`;
+  const hidden = hiddenReason(name);
+  if (hidden) return `Harv doesn't run /${name}. ${hidden}`;
+  return known(name) ? undefined : `This chat has no /${name} command.`;
+}
+
 /** Harv's and the dashboard's own words after a slash: never a skill to go looking for. */
 const OWN_WORDS = new Set(['btw', 'fresh', 'report', 'clear', 'plan', 'rewind', 'model', 'effort', 'attach', 'new', 'help', 'compact']);
 

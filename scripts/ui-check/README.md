@@ -6,6 +6,9 @@ Small scripts for looking at the running dashboard the way a person would, witho
 
 | Script | What it does |
 |---|---|
+| `code-mode.mjs <on\|off> <folder> <task file> [model] [s]` | Claude Code's Code Mode against normal on one read-only task: requests, tokens, cost, time, answer. Uses the plan (about 2 to 3% a run). |
+| `held-dock.mjs [width]` | The Yes / No per held step on the command line, with fake steps (headless; its answers never reach Harv). |
+| `app-attach.mjs [port]` | ATTACH opens the system's file window at once, right-click the folder window; closes them again (Windows). |
 | `app-look.mjs [port] [name] [--reload]` | A screenshot and where the tab bar's context label sits; `--reload` screenshots the first two seconds after a reload. |
 | `app-startup.mjs [port]` | The first second after a reload, frame by frame as text: tabs, empty state, dialogs. |
 | `history-pins.mjs [port]` | Pins and unpins a chat in the history and folds the Projects section, then puts both back. Exit 1 on a fail. |
@@ -34,6 +37,9 @@ Small scripts for looking at the running dashboard the way a person would, witho
 | `skill-gate.ts` | A command inside a skill's file reaches the gate's hook and a deny stops it (run with `npx tsx`; at most one short Haiku turn). |
 | `prompt-size.ts [--project Harv] [--out f]` | What every chat's system prompt carries, section by section (`npx tsx`; no model call). |
 | `claude-rate.ts <out> "<prompt>"` | What the meter charges for interactive Claude Code on one read-only job (`npx tsx`; **uses the plan**, ~6 points). The meter lags by minutes: wait until it stands still. |
+| `windows-admin.py` | Administrator rights in the real desktop server: opens Disk Management (moved, readable) and Character Map (must stay without the rights), closes both, nothing elevated stays. Same Python as `windows-pin.py`. |
+| `admin-run.ts` | The `admin_run` tool for real, reading only: rights, folder, Slovak letters, errors, exit code, time limit, Stop. `npx tsx scripts/ui-check/admin-run.ts` |
+| `windows-pin.py [--mcp]` | Windows Harv opens go to his monitor: real little windows on this PC (new, already open, splash first, jumping back); `--mcp` launches and switches through the real desktop server. Run with `~/.harv/windows-mcp/venv/Scripts/python.exe`. |
 | `strip-align.mjs [width] [--app]` | The rows above the command line (fake background tasks + the status line): each piece's offset from its row's centre line, space above/below each band, start and end x. `--app` measures the Harv app (CDP 9444). |
 | `approval-card.mjs [width]` | A fake approval card in the log and over the Files view. |
 | `watchdog-toast.mjs [width]` | Fake watchdog alerts (a CPU hog warning, a Defender threat) as toasts. |

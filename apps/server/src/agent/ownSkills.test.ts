@@ -63,9 +63,11 @@ describe("Harv's own skills", () => {
       'google',
       'image-prompt',
       'learn-from-session',
+      'print',
       'prompt-writer',
       'resolve',
       'skill-finder',
+      'stranger-test',
       'ui-check',
       'video',
     ]);

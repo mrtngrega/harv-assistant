@@ -137,12 +137,14 @@ export function ChatLineView({
   onHarder,
   head = true,
   waits = false,
+  docked = false,
   look,
 }: {
   line: Line;
   onHarder?: () => void;
   head?: boolean;
   waits?: boolean;
+  docked?: boolean;
   look?: 'mid';
 }) {
   const { showTimes, showTags } = useSettings();
@@ -173,7 +175,7 @@ export function ChatLineView({
     case 'harv':
       if (look === 'mid')
         return line.text ? (
-          <div className="flex gap-2 text-[12px] text-muted">
+          <div className="flex gap-2 text-[12px] text-white">
             <span aria-hidden="true" className={`${GLYPH} flex-none text-faint`}>
               ·
             </span>
@@ -237,6 +239,8 @@ export function ChatLineView({
     case 'notice':
       // A held action waits for the user's yes (pass B, B6): amber while it waits, the exact call under it.
       if (isHeld(line)) {
+        // Docked on the command line with its buttons (HeldDock): not shown twice.
+        if (docked) return null;
         const [first, ...command] = line.text.slice(HELD_PREFIX.length).trim().split('\n');
         return (
           <div
@@ -273,7 +277,13 @@ export function ChatLineView({
  */
 export const ChatLine = memo(
   ChatLineView,
-  (a, b) => a.line === b.line && !a.onHarder === !b.onHarder && a.head === b.head && a.waits === b.waits && a.look === b.look,
+  (a, b) =>
+    a.line === b.line &&
+    !a.onHarder === !b.onHarder &&
+    a.head === b.head &&
+    a.waits === b.waits &&
+    a.docked === b.docked &&
+    a.look === b.look,
 );
 
 /** The mark after a line's time (✻ thinking, ▸ a tool): one fixed slot, so both columns line up (✻ comes from another font). */

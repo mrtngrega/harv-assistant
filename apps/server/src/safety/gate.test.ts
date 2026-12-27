@@ -593,6 +593,35 @@ describe('desktop control on one monitor', () => {
     return { gate, store, sent };
   }
 
+  it("keeps the Claude Code view's desktop steps to his monitor, with the pill, until its turn ends (2026-12-25)", async () => {
+    const { gate, sent } = setupOn();
+    const said = (text: string) => ({ text, at: Date.now() });
+    expect(await gate.viewDesktop('tab', 'mcp__desktop__Snapshot', {}, said('look at Discord'))).toEqual({
+      updated: { region: [2560, 147, 4480, 1227] },
+    });
+    expect(gate.desktopControl()?.tabId).toBe('tab');
+    expect((await gate.viewDesktop('tab', 'mcp__desktop__Click', { loc: [100, 100] }, said('click it'))).deny).toMatch(/another monitor/);
+    expect(await gate.viewDesktop('tab', 'mcp__desktop__Click', { loc: [100, 100] }, said('on the left monitor'))).toEqual({});
+    expect(await gate.viewDesktop('tab', 'mcp__desktop__Click', { loc: [3000, 500] })).toEqual({});
+    expect(gate.viewDesktopDone('other')).toBe(false);
+    expect(gate.viewDesktopDone('tab')).toBe(true);
+    expect(gate.desktopControl()).toBeNull();
+    expect(sent.at(-1)).toMatchObject({ type: 'desktop.control', action: null });
+  });
+
+  it("keeps the pill while Harv's own chat works on after the view did (2026-12-25)", async () => {
+    writeSettings({ askRisky: false });
+    const { gate } = setupOn();
+    await gate.viewDesktop('tab', 'mcp__desktop__Click', { loc: [3000, 500] });
+    await gate.setTurn('tab', 'now you click it');
+    await gate.preToolUse('tab', 'mcp__desktop__Click', { loc: [3000, 600] }, 'mine', signal());
+    // The view's end (or its idle timer) comes later.
+    expect(gate.viewDesktopDone('tab')).toBe(false);
+    expect(gate.desktopControl()?.tabId).toBe('tab');
+    gate.turnEnded('tab');
+    expect(gate.desktopControl()).toBeNull();
+  });
+
   it('limits looking to the work monitor unless the call already says where', async () => {
     writeSettings({ askRisky: false });
     const { gate } = setupOn();
@@ -645,6 +674,14 @@ describe('desktop control on one monitor', () => {
     gate.setTurn('tab', 'open notepad on the left monitor');
     await gate.preToolUse('tab', 'mcp__desktop__App', { mode: 'launch', name: 'Notepad' }, 'p3', signal());
     expect(pins).toEqual([[2560, 147, 4480, 1227], null]);
+    // Naming his own monitor keeps the windows going there, and so does a click that opens one (2026-12-27).
+    gate.setTurn('tab', 'open notepad on the second monitor');
+    await gate.preToolUse('tab', 'mcp__desktop__App', { mode: 'launch', name: 'Notepad' }, 'p4', signal());
+    await gate.preToolUse('tab', 'mcp__desktop__Click', { loc: [3000, 500] }, 'p5', signal());
+    expect(pins.slice(2)).toEqual([
+      [2560, 147, 4480, 1227],
+      [2560, 147, 4480, 1227],
+    ]);
   });
 
   it("watches the windows a shell command starts, so they go onto Harv's monitor (report note, 2026-12-08)", async () => {
@@ -838,6 +875,72 @@ describe('asked first, not blocked (the user’s rule, 2026-11-11: three hard st
     );
     expect(gate.heldCount('tab')).toBe(0);
     expect(decision(await gate.preToolUse('tab', 'PowerShell', firewall, 'o2', signal()))?.permissionDecision).toBe('deny');
+  });
+
+  it('says a held step again when the message did not answer it, so its buttons come back', async () => {
+    writeSettings({ askRisky: false });
+    const { judgeReply } = await import('./judge.ts');
+    const { gate, notices } = setup();
+    await gate.setTurn('tab', 'make my PC faster');
+    await gate.preToolUse('tab', 'PowerShell', { command: 'Stop-Service bits' }, 'r1', signal());
+    gate.turnEnded('tab');
+    const line = notices.at(-1);
+    expect(line).toMatch(/^Held, waiting for your yes: #1 .* · .*\nStop-Service bits$/);
+    vi.mocked(judgeReply).mockResolvedValueOnce({ kind: 'unclear' });
+    expect(await gate.setTurn('tab', 'what is bits?')).toMatch(/Still held/);
+    expect(notices).toEqual([line, line]);
+  });
+
+  it('still shows the exact command of a held step after a restart', async () => {
+    writeSettings({ askRisky: false });
+    const { judgeReply } = await import('./judge.ts');
+    const { gate, store } = setup();
+    await gate.setTurn('tab', 'make my PC faster');
+    await gate.preToolUse('tab', 'PowerShell', { command: 'Stop-Service bits', description: 'Stop a background service' }, 'r9', signal());
+    // The next start of Harv reads what was held from the same database.
+    const said: string[] = [];
+    const later = new SafetyGate(store, { broadcast: () => {}, notice: (_t, m) => said.push(m), onChange: () => {} });
+    vi.mocked(judgeReply).mockResolvedValueOnce({ kind: 'unclear' });
+    await later.setTurn('tab', 'what is that?');
+    expect(said.at(-1)).toMatch(/#1 Stop a background service · .*\nStop-Service bits$/);
+  });
+
+  it("logs how a drive formatted from the Claude Code view ended, and formats nothing without the user's yes", async () => {
+    const { gate, store, sent } = setup();
+    const drive = { drive: 'G:', disk_name: 'USB Test' };
+    const card = async () => {
+      await new Promise((r) => setTimeout(r, 30));
+      return (sent.findLast((m) => m.type === 'approval.request') as { approval: { id: string } }).approval.id;
+    };
+    const format = vi.fn(async () => 'G: is formatted.');
+    const yes = gate.viewDrive('tab', drive, signal(), format);
+    const first = await card();
+    gate.answer(first, true);
+    expect(await yes).toBe('G: is formatted.');
+    expect(store.get(first)?.status).toBe('done');
+    const no = gate.viewDrive('tab', drive, signal(), format);
+    const second = await card();
+    gate.answer(second, false);
+    expect(await no).toMatch(/denied/);
+    expect(store.get(second)?.status).toBe('denied');
+    expect(format).toHaveBeenCalledOnce();
+  });
+
+  it('takes a yes to some of the held steps and drops the others (report note, 2026-12-24)', async () => {
+    writeSettings({ askRisky: false });
+    const { gate, notices } = setup();
+    const stop = (name: string, id: string) =>
+      gate.preToolUse('tab', 'PowerShell', { command: `Stop-Service ${name}` }, id, signal()).then((o) => decision(o)?.permissionDecision);
+    await gate.setTurn('tab', 'make my PC faster');
+    for (const [i, name] of ['wuauserv', 'bits', 'spooler'].entries()) expect(await stop(name, `s${i}`)).toBe('deny');
+    gate.turnEnded('tab');
+    gate.answerNext('tab', 'yes', [1, 3]);
+    const note = await gate.setTurn('tab', 'Yes to #1 and #3, no to #2');
+    expect(note).toMatch(/said yes to: #1 .*; #3 /);
+    expect(note).toMatch(/Dropped: #2 /);
+    expect(notices.at(-1)).toMatch(/Dropped \(no yes\): #2/);
+    expect(await stop('wuauserv', 's4')).toBe('allow');
+    expect(await stop('bits', 's5')).toBe('deny');
   });
 
   it('a yes typed while Harv works answers the step held just then, not his last question (the review, 2026-12-19)', async () => {
@@ -1173,7 +1276,7 @@ describe('say first, then the tools', () => {
   });
 });
 
-describe("working on the user's own other computer (the Windows debloat chat, 2026-11-22)", () => {
+describe("working on the user's own other computer (a real chat, 2026-11-22)", () => {
   const reg = (host: string) =>
     `ssh ${host} "New-ItemProperty 'HKLM:\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection' -Name AllowTelemetry -Value 0 -PropertyType DWord -Force"`;
 
